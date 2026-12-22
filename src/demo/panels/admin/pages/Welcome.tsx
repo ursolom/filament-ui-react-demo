@@ -13,15 +13,13 @@ import { FeaturesOverview } from '../widgets/FeaturesOverview';
 export function WelcomeDashboard({ ctx }: { ctx: DemoCtx }) {
   const user = sessionUser(ctx.state);
   const loading = useSimulatedLoading('dashboard:welcome');
-  if (loading) {
-    return (
-      <DashboardPage heading="Welcome to the Filament Demo!">
-        <DashboardLoading />
-      </DashboardPage>
-    );
-  }
+  // Static chrome (heading) renders immediately; the skeleton
+  // occupies only the widget/data region while data loads.
   return (
     <DashboardPage heading="Welcome to the Filament Demo!">
+      {loading ? (
+        <DashboardLoading />
+      ) : (
       <WidgetGrid columns={{ default: 1, lg: 2 }}>
         <AccountWidget
           user={
@@ -45,6 +43,7 @@ export function WelcomeDashboard({ ctx }: { ctx: DemoCtx }) {
           <FeaturesOverview ctx={ctx} />
         </div>
       </WidgetGrid>
+      )}
     </DashboardPage>
   );
 }

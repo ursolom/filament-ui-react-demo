@@ -1,7 +1,11 @@
-// Package store holds the demo state envelope. With DATABASE_URL set
-// it persists to Postgres (Prisma Postgres) via the shared pool in
-// internal/db, in app_state/records; without it, an in-memory seed
-// is used (local fallback).
+// Package store holds the demo state. Records live per collection
+// (see query.go for the per-resource query API); the envelope only
+// carries session/preferences/notifications plus the in-memory copy
+// of the collections. With DATABASE_URL set it persists to
+// Postgres (Prisma Postgres) via the shared pool in internal/db:
+// records in the records table (authoritative for collections,
+// queried in SQL), the rest in the app_state document. Without it,
+// an in-memory seed is used (local fallback).
 //
 // Persistence is write-behind: mutations update the in-memory
 // envelope under a RWMutex and record only what changed (the single
@@ -96,14 +100,29 @@ func ensureLoaded() {
 			_, _ = pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS records (collection text NOT NULL, id text NOT NULL, data jsonb NOT NULL, PRIMARY KEY (collection, id))`)
 			var raw []byte
 			err := pool.QueryRow(ctx, `SELECT data FROM app_state WHERE id=1`).Scan(&raw)
-			cancel()
 			if err == nil {
 				var e Envelope
 				if json.Unmarshal(raw, &e) == nil && e != nil {
 					state = e
+					// The records table is authoritative for
+					// collections (record writes no longer
+					// rewrite app_state), so overlay it on the
+					// envelope. An empty records table means a
+					// legacy database: rebuild the mirror from
+					// the envelope instead.
+					if rows, rerr := loadRecords(ctx); rerr == nil && len(rows) > 0 {
+						mergeRecords(state, rows)
+					} else {
+						cancel()
+						scheduleFullSync()
+						Flush()
+						return
+					}
+					cancel()
 					return
 				}
 			}
+			cancel()
 		}
 		state = seed()
 		if persistEnabled {
@@ -482,7 +501,7 @@ func Get(coll, id string) (any, bool) {
 }
 
 // Put creates or replaces a record, persisting only that record
-// (plus the coalesced app_state document).
+// to the records table (app_state is not rewritten).
 func Put(coll, id string, rec map[string]any) bool {
 	ensureLoaded()
 	mu.Lock()
@@ -494,13 +513,12 @@ func Put(coll, id string, rec map[string]any) bool {
 	rec["id"] = id
 	recs[id] = rec
 	b, _ := json.Marshal(rec)
-	scheduleLocked(true,
+	scheduleLocked(false,
 		map[recordKey][]byte{{coll, id}: b}, nil, false)
 	return true
 }
 
-// Delete removes a record, persisting only that deletion (plus the
-// coalesced app_state document).
+// Delete removes a record, persisting only that deletion.
 func Delete(coll, id string) bool {
 	ensureLoaded()
 	mu.Lock()
@@ -513,21 +531,32 @@ func Delete(coll, id string) bool {
 		return false
 	}
 	delete(recs, id)
-	scheduleLocked(true, nil,
+	scheduleLocked(false, nil,
 		map[recordKey]bool{{coll, id}: true}, false)
 	return true
 }
 
-// Search across collections, at most 10 records per collection.
-func Search(q string) map[string][]any {
+// Search matches q across collections, scoped to at most limit
+// records per collection (default 10, max 50). An empty q matches
+// nothing: global search is a lookup, not a dump.
+func Search(q string, limit int) map[string][]any {
+	out := map[string][]any{}
+	if strings.TrimSpace(q) == "" {
+		return out
+	}
+	if limit < 1 {
+		limit = 10
+	}
+	if limit > 50 {
+		limit = 50
+	}
 	ensureLoaded()
 	mu.RLock()
 	defer mu.RUnlock()
-	out := map[string][]any{}
 	for coll := range entitiesLocked() {
 		if recs, ok := listLocked(coll, q); ok && len(recs) > 0 {
-			if len(recs) > 10 {
-				recs = recs[:10]
+			if len(recs) > limit {
+				recs = recs[:limit]
 			}
 			out[coll] = recs
 		}
@@ -535,17 +564,91 @@ func Search(q string) map[string][]any {
 	return out
 }
 
-// Notifications returns database notifications.
-func Notifications() []any {
+// Notifications returns database notifications, newest first.
+// unread keeps only those with no readAt; limit caps the result
+// (default 50, max 100).
+func Notifications(unread bool, limit int) []any {
+	if limit < 1 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
 	ensureLoaded()
 	mu.RLock()
 	defer mu.RUnlock()
 	m, _ := state["databaseNotifications"].(map[string]any)
 	out := make([]any, 0, len(m))
 	for _, v := range m {
+		rec, _ := v.(map[string]any)
+		if unread && rec != nil {
+			if readAt, _ := rec["readAt"].(string); readAt != "" {
+				continue
+			}
+		}
 		out = append(out, v)
 	}
+	sort.Slice(out, func(i, j int) bool {
+		a, _ := out[i].(map[string]any)
+		b, _ := out[j].(map[string]any)
+		ca, _ := a["createdAt"].(string)
+		cb, _ := b["createdAt"].(string)
+		if ca != cb {
+			return ca > cb
+		}
+		ia, _ := a["id"].(string)
+		ib, _ := b["id"].(string)
+		return ia < ib
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
 	return out
+}
+
+// loadRecords reads the whole records mirror at boot.
+func loadRecords(ctx context.Context) (map[recordKey]any, error) {
+	rows, err := pool.Query(ctx, `SELECT collection, id, data FROM records`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[recordKey]any{}
+	for rows.Next() {
+		var coll, id string
+		var raw []byte
+		if err := rows.Scan(&coll, &id, &raw); err != nil {
+			return nil, err
+		}
+		var rec any
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			return nil, err
+		}
+		out[recordKey{coll, id}] = rec
+	}
+	return out, rows.Err()
+}
+
+// mergeRecords replaces the envelope's collections with the records
+// table contents. Collections known to the envelope but absent
+// from records become empty (they were emptied, not lost); records
+// for collections the envelope does not know are kept.
+func mergeRecords(e Envelope, rows map[recordKey]any) {
+	ents := map[string]any{}
+	if old, ok := e["entities"].(map[string]any); ok {
+		for coll := range old {
+			ents[coll] = map[string]any{}
+		}
+	}
+	for k, rec := range rows {
+		m, ok := ents[k.collection].(map[string]any)
+		if !ok {
+			m = map[string]any{}
+			ents[k.collection] = m
+		}
+		m[k.id] = rec
+	}
+	e["entities"] = ents
 }
 
 // MarkNotificationRead sets readAt. Notifications live only in the

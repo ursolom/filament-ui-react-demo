@@ -258,6 +258,34 @@ function ResourceListPageInner({
 
   if (def.archetype === 'manage') {
     const fields = allFields(def.form);
+    const manageExtras: ActionDef<DemoRecord>[] = [
+      ...recordActions.filter(
+        (a) => !['view', 'edit', 'delete'].includes(a.name),
+      ),
+      ...(def.infolist
+        ? [
+            {
+              name: 'view',
+              label: 'View',
+              icon: 'eye' as const,
+              color: 'gray' as const,
+              modal: {
+                heading: `View ${def.modelLabel}`,
+                hideSubmit: true,
+                cancelLabel: 'Close',
+              },
+              form: (formCtx: { record?: DemoRecord }) =>
+                formCtx.record ? (
+                  <InfolistRenderer
+                    schema={def.infolist!}
+                    record={formCtx.record}
+                    ctx={ctx}
+                  />
+                ) : null,
+            } satisfies ActionDef<DemoRecord>,
+          ]
+        : []),
+    ];
     return (
       <ManageRecordsPage<DemoRecord>
         heading={def.label}
@@ -301,30 +329,18 @@ function ResourceListPageInner({
         }}
         table={{
           ...tableProps,
-          recordActions: [
-            ...recordActions.filter(
-              (a) => !['view', 'edit', 'delete'].includes(a.name),
-            ),
-            ...(def.infolist
-              ? [
-                  {
-                    name: 'view',
-                    label: 'View',
-                    icon: 'eye' as const,
-                    color: 'gray' as const,
-                    modal: { heading: `View ${def.modelLabel}`, hideSubmit: true, cancelLabel: 'Close' },
-                    form: (formCtx: { record?: DemoRecord }) =>
-                      formCtx.record ? (
-                        <InfolistRenderer
-                          schema={def.infolist!}
-                          record={formCtx.record}
-                          ctx={ctx}
-                        />
-                      ) : null,
-                  } satisfies ActionDef<DemoRecord>,
-                ]
-              : []),
-          ],
+          // Manage resources group row actions into one ellipsis menu
+          // (ManageRecordsPage merges its modal Edit/Delete into the
+          // group); flat rendering was the icon+text row-action bug.
+          recordActions: def.recordActionsGrouped
+            ? [
+                {
+                  label: 'Actions',
+                  icon: 'o-ellipsis-vertical' as const,
+                  actions: manageExtras,
+                },
+              ]
+            : manageExtras,
         }}
       />
     );

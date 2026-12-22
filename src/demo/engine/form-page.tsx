@@ -204,25 +204,23 @@ function ResourceEditPageInner({
       headerActions={headerActions}
       subNavigation={subNavigation(def, record, ctx, 'edit')}
       form={
-        <>
-          <FormRenderer
-            schema={def.form}
-            data={data}
-            errors={errors}
+        <FormRenderer
+          schema={def.form}
+          data={data}
+          errors={errors}
+          ctx={ctx}
+          operation="edit"
+          onChange={(patch) => setData((d) => ({ ...d, ...patch }))}
+        />
+      }
+      relationManagers={
+        def.relationManagers?.length ? (
+          <RelationManagersNode
+            managers={def.relationManagers}
+            parent={record}
             ctx={ctx}
-            operation="edit"
-            onChange={(patch) => setData((d) => ({ ...d, ...patch }))}
           />
-          {def.relationManagers?.length ? (
-            <div className="fi-demo-relation-managers">
-              <RelationManagersNode
-                managers={def.relationManagers}
-                parent={record}
-                ctx={ctx}
-              />
-            </div>
-          ) : null}
-        </>
+        ) : undefined
       }
       onSubmit={() => {
         const validation = validateFields(allFields(def.form), data, ctx, {

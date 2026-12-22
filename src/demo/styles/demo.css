@@ -453,3 +453,26 @@
 @media (prefers-reduced-motion: reduce) {
   .fi-demo-skeleton-bar { animation: none; }
 }
+
+/* Dashboard filters form: Section columns md:2, xl:4 as CONTAINER
+   queries (Filament schema grid breakpoints are container-based), so
+   at the 1216px content width the four filters sit 2x2, not 4-across. */
+.fi-demo-dashboard-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+/* Queries resolve against the Section's .fi-grid-ctn container. */
+@container (min-width: 48rem) {
+  .fi-demo-dashboard-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 80rem) {
+  .fi-demo-dashboard-filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

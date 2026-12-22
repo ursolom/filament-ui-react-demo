@@ -120,6 +120,8 @@ export interface FieldDef {
     ) => string | Promise<string>;
   };
   inline?: boolean;
+  /** Option grid columns (CheckboxList columns(n), e.g. Employee skills 5). */
+  columns?: number;
   booleanOptions?: { trueLabel: string; falseLabel: string };
   /* file */
   accept?: string[];

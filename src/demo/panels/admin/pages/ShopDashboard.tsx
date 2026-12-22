@@ -133,24 +133,15 @@ export function ShopDashboard({ ctx }: { ctx: DemoCtx }) {
     else buckets[5] += 1;
   }
 
-  if (loading) {
-    return (
-      <DashboardPage heading="Shop Dashboard">
-        <DashboardLoading />
-      </DashboardPage>
-    );
-  }
+  // Static chrome (heading + filters) renders immediately; the
+  // skeleton occupies only the widget/data region while data loads.
   return (
     <DashboardPage heading="Shop Dashboard">
       <Section>
-        <div
-          className="fi-demo-form-grid"
-          style={{ ['--fi-demo-cols' as string]: 4 }}
-        >
+        <div className="fi-demo-dashboard-filters">
           <DatePicker
             name="startDate"
             label="Start date"
-            placeholder="mm/dd/yyyy"
             suffixIcon="o-calendar-days"
             value={filters.startDate}
             onChange={(v) => setFilters((f) => ({ ...f, startDate: v }))}
@@ -158,7 +149,6 @@ export function ShopDashboard({ ctx }: { ctx: DemoCtx }) {
           <DatePicker
             name="endDate"
             label="End date"
-            placeholder="mm/dd/yyyy"
             suffixIcon="o-calendar-days"
             value={filters.endDate}
             onChange={(v) => setFilters((f) => ({ ...f, endDate: v }))}
@@ -189,6 +179,9 @@ export function ShopDashboard({ ctx }: { ctx: DemoCtx }) {
         </div>
       </Section>
 
+      {loading ? (
+        <DashboardLoading />
+      ) : (
       <WidgetGrid columns={{ default: 1, lg: 2 }}>
         <ShopStatsOverviewWidget
           customers={customers}
@@ -213,6 +206,7 @@ export function ShopDashboard({ ctx }: { ctx: DemoCtx }) {
         <OrderValueDistributionWidget buckets={buckets} />
         <ProductMarginAnalysisWidget products={products} />
       </WidgetGrid>
+      )}
     </DashboardPage>
   );
 }

@@ -141,13 +141,13 @@ export const BrandResource: ResourceDef = {
       tooltip: undefined,
       variant: 'icon-button' as const,
       icon: (record) => (record?.isVisible ? 'eye-slash' : 'eye'),
-      color: (record) => (record?.isVisible ? 'danger' : 'success'),
+      color: 'gray',
       run: (ctx, record) => {
         if (!record) return;
         ctx.store.update('brands', record.id, { isVisible: !record.isVisible });
       },
     },
-    editAction('shop/brands', 'link'),
+    { ...editAction('shop/brands', 'icon-button'), color: 'gray' as const },
   ],
   // Bulk delete is blocked with the warning toast.
   bulkActions: [blockedDeleteAction()],

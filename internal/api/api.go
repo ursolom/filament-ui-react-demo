@@ -2,9 +2,11 @@
 // catch-all route.go (app/api/[[...path]]/route.go). One route file
 // means one serverless function on hosts that cap them (Vercel
 // Hobby allows 12 total; twelve individual route.go files plus the
-// admin/app/gallery pages exceeded it). Dispatch routes on the
-// exact same paths, methods, status codes, JSON shapes and cookies
-// the individual route.go files served before consolidation.
+// admin/app/gallery pages exceeded it) — but one function is not
+// one endpoint: Dispatch routes internally to a per-resource REST
+// API (paginated/filtered/sorted collection listings, record CRUD,
+// relations, stats, search, notifications, auth). Adding an
+// endpoint adds a Dispatch case, never another function.
 package api
 
 import (
@@ -12,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,12 +33,12 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 	case match(seg, "health"):
 		only(w, r, http.MethodGet, health)
 	case match(seg, "state"):
-		switch r.Method {
-		case http.MethodGet:
-			stateGet(w, r)
-		case http.MethodPut:
-			statePut(w, r)
-		default:
+		// Removed: the whole-envelope dump (all 23 collections in
+		// one ~461 KB response) is gone. 410 points clients at the
+		// per-resource endpoints instead of silently 404ing.
+		if r.Method == http.MethodGet || r.Method == http.MethodPut {
+			stateGone(w)
+		} else {
 			methodNotAllowed(w)
 		}
 	case match(seg, "state", "reset"):
@@ -53,6 +56,8 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
 			collectionGet(w, r, seg[1], seg[2])
+		case http.MethodPatch:
+			collectionPatch(w, r, seg[1], seg[2])
 		case http.MethodPut:
 			collectionPut(w, r, seg[1], seg[2])
 		case http.MethodDelete:
@@ -60,6 +65,16 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 		default:
 			methodNotAllowed(w)
 		}
+	case len(seg) == 5 && seg[0] == "collections" && seg[3] == "relations":
+		only(w, r, http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+			collectionRelation(w, r, seg[1], seg[2], seg[4])
+		})
+	case match(seg, "stats"):
+		only(w, r, http.MethodGet, stats)
+	case len(seg) == 2 && seg[0] == "stats":
+		only(w, r, http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+			statsGroup(w, r, seg[1])
+		})
 	case match(seg, "search"):
 		only(w, r, http.MethodGet, search)
 	case match(seg, "notifications"):
@@ -124,31 +139,97 @@ func health(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, 200, map[string]any{"ok": true, "backend": store.Backend(), "collections": store.Collections()})
 }
 
-func stateGet(w http.ResponseWriter, r *http.Request) {
-	httpx.JSON(w, 200, store.Load())
-}
-
-func statePut(w http.ResponseWriter, r *http.Request) {
-	var e store.Envelope
-	if err := httpx.Decode(r, &e); err != nil {
-		httpx.JSON(w, 400, map[string]string{"error": "invalid json"})
-		return
-	}
-	store.Save(e)
-	httpx.JSON(w, 200, map[string]bool{"ok": true})
+func stateGone(w http.ResponseWriter) {
+	httpx.JSON(w, 410, map[string]any{
+		"error":   "gone",
+		"message": "GET/PUT /api/state was removed; use the per-resource endpoints",
+		"use": []string{
+			"GET /api/collections/{name}?page&perPage&search&sort&dir&filter[field]=value",
+			"GET /api/collections/{name}/{id}",
+			"POST /api/collections/{name}",
+			"PATCH /api/collections/{name}/{id}",
+			"PUT /api/collections/{name}/{id}",
+			"DELETE /api/collections/{name}/{id}",
+			"GET /api/collections/{name}/{id}/relations/{relation}",
+			"GET /api/stats",
+			"GET /api/stats/{name}?groupBy=field&sum=field",
+		},
+	})
 }
 
 func stateReset(w http.ResponseWriter, r *http.Request) {
-	httpx.JSON(w, 200, store.Reset())
+	store.Reset()
+	httpx.JSON(w, 200, map[string]bool{"ok": true})
+}
+
+// parseQuery reads the listing parameters shared by collection and
+// relation endpoints: page, perPage (max 100), search (q accepted
+// as an alias), sort, dir, and filter[field]=value pairs. Invalid
+// values are a 400, never silently ignored.
+func parseQuery(w http.ResponseWriter, r *http.Request) (store.Query, bool) {
+	params := r.URL.Query()
+	q := store.Query{
+		Search:  params.Get("search"),
+		Sort:    params.Get("sort"),
+		Dir:     params.Get("dir"),
+		Filters: map[string]string{},
+	}
+	if q.Search == "" {
+		q.Search = params.Get("q")
+	}
+	for _, name := range []string{"page", "perPage"} {
+		if raw := params.Get(name); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 {
+				httpx.JSON(w, 400, map[string]string{"error": name + " must be a positive integer"})
+				return q, false
+			}
+			if name == "page" {
+				q.Page = n
+			} else {
+				q.PerPage = n
+			}
+		}
+	}
+	for key, values := range params {
+		if strings.HasPrefix(key, "filter[") && strings.HasSuffix(key, "]") && len(values) > 0 {
+			q.Filters[key[len("filter["):len(key)-1]] = values[0]
+		}
+	}
+	return q, true
+}
+
+// writePage renders a store.Page or the error it came with:
+// ErrInvalidQuery is the client's fault (400), anything else 500.
+func writePage(w http.ResponseWriter, page store.Page, known bool, err error) {
+	switch {
+	case errors.Is(err, store.ErrInvalidQuery):
+		httpx.JSON(w, 400, map[string]string{"error": err.Error()})
+	case err != nil:
+		httpx.JSON(w, 500, map[string]string{"error": "query failed"})
+	case !known:
+		httpx.JSON(w, 404, map[string]string{"error": "not found"})
+	default:
+		httpx.JSON(w, 200, page)
+	}
 }
 
 func collectionList(w http.ResponseWriter, r *http.Request, collection string) {
-	recs, ok := store.List(collection, r.URL.Query().Get("q"))
+	q, ok := parseQuery(w, r)
 	if !ok {
-		httpx.JSON(w, 404, map[string]string{"error": "unknown collection"})
 		return
 	}
-	httpx.JSON(w, 200, map[string]any{"data": recs, "count": len(recs)})
+	page, known, err := store.QueryCollection(collection, q)
+	writePage(w, page, known, err)
+}
+
+func collectionRelation(w http.ResponseWriter, r *http.Request, collection, id, relation string) {
+	q, ok := parseQuery(w, r)
+	if !ok {
+		return
+	}
+	page, known, err := store.Relation(collection, id, relation, q)
+	writePage(w, page, known, err)
 }
 
 func collectionCreate(w http.ResponseWriter, r *http.Request, collection string) {
@@ -177,6 +258,22 @@ func collectionGet(w http.ResponseWriter, r *http.Request, collection, id string
 	httpx.JSON(w, 200, rec)
 }
 
+// collectionPatch merges the body into the record (partial update);
+// PUT below replaces it wholesale.
+func collectionPatch(w http.ResponseWriter, r *http.Request, collection, id string) {
+	var partial map[string]any
+	if err := httpx.Decode(r, &partial); err != nil {
+		httpx.JSON(w, 400, map[string]string{"error": "invalid json"})
+		return
+	}
+	rec, ok := store.Patch(collection, id, partial)
+	if !ok {
+		httpx.JSON(w, 404, map[string]string{"error": "not found"})
+		return
+	}
+	httpx.JSON(w, 200, rec)
+}
+
 func collectionPut(w http.ResponseWriter, r *http.Request, collection, id string) {
 	var rec map[string]any
 	if err := httpx.Decode(r, &rec); err != nil {
@@ -198,12 +295,54 @@ func collectionDelete(w http.ResponseWriter, r *http.Request, collection, id str
 	httpx.JSON(w, 200, map[string]bool{"ok": true})
 }
 
+// stats returns the record count of every collection, for
+// dashboard widgets that previously needed the whole state dump
+// just to count things.
+func stats(w http.ResponseWriter, r *http.Request) {
+	counts := store.Stats()
+	total := 0
+	for _, n := range counts {
+		total += n
+	}
+	httpx.JSON(w, 200, map[string]any{"data": counts, "total": total})
+}
+
+func statsGroup(w http.ResponseWriter, r *http.Request, collection string) {
+	params := r.URL.Query()
+	groupBy := params.Get("groupBy")
+	if groupBy == "" {
+		httpx.JSON(w, 400, map[string]string{"error": "groupBy is required"})
+		return
+	}
+	groups, known, err := store.GroupStats(collection, groupBy, params.Get("sum"))
+	switch {
+	case errors.Is(err, store.ErrInvalidQuery):
+		httpx.JSON(w, 400, map[string]string{"error": err.Error()})
+	case err != nil:
+		httpx.JSON(w, 500, map[string]string{"error": "query failed"})
+	case !known:
+		httpx.JSON(w, 404, map[string]string{"error": "unknown collection"})
+	default:
+		httpx.JSON(w, 200, map[string]any{
+			"data": groups, "collection": collection, "groupBy": groupBy,
+		})
+	}
+}
+
+// search is global lookup, scoped per collection: at most limit
+// records (default 10, max 50) from each collection that matches.
 func search(w http.ResponseWriter, r *http.Request) {
-	httpx.JSON(w, 200, map[string]any{"results": store.Search(r.URL.Query().Get("q"))})
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	httpx.JSON(w, 200, map[string]any{
+		"results": store.Search(r.URL.Query().Get("q"), limit),
+	})
 }
 
 func notifications(w http.ResponseWriter, r *http.Request) {
-	httpx.JSON(w, 200, map[string]any{"data": store.Notifications()})
+	params := r.URL.Query()
+	unread := params.Get("unread") == "1" || params.Get("unread") == "true"
+	limit, _ := strconv.Atoi(params.Get("limit"))
+	httpx.JSON(w, 200, map[string]any{"data": store.Notifications(unread, limit)})
 }
 
 func notificationRead(w http.ResponseWriter, r *http.Request, id string) {

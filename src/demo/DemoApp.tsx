@@ -20,6 +20,7 @@ import type { Navigate } from 'filament-ui-react/layout';
 import { usePersistenceStatus, useStore } from 'filament-ui-react/state/react';
 import { ensureDemoUser, type AuthUser } from './auth/LoginRoute';
 import { useDemoCtx } from './hooks/useDemoCtx';
+import { loadRouteData } from './lib/route-data';
 import { AdminPanel } from './panels/admin/AdminPanel';
 import { AppPanel } from './panels/app/AppPanel';
 
@@ -87,6 +88,16 @@ export function DemoApp({
       }).catch(() => undefined);
     }
   }, [sessionUserId]);
+
+  // Route-scoped data loading: fetch only the collections this
+  // screen needs (dashboards: stats + notifications; resources:
+  // their collection + lookups; record pages: the record + its
+  // relations). The client caches with a TTL, so revisits within
+  // the TTL do not refetch. Failures are silent — local seed /
+  // localStorage data stays on screen.
+  useEffect(() => {
+    loadRouteData(pathname, store).catch(() => undefined);
+  }, [pathname, store]);
 
   useEffect(() => {
     const onPageHide = () => store.flush();

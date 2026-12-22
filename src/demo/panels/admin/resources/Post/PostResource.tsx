@@ -30,10 +30,13 @@ export const PostResource: ResourceDef = {
   recordSubNavigation: true,
   manageRelated: { slug: 'comments', label: 'Comments', manager: postCommentsRelationManager },
 
-  // §3.1: unnamed 2-column section + collapsible "Image" section.
+  // Main section + Image rail (live official layout; pinned spec
+  // §3.1 describes stacked sections — see visual-audit note).
   form: {
+    columns: 3,
     sections: [
       {
+        span: 2,
         columns: 2,
         fields: [
           {
@@ -79,6 +82,7 @@ export const PostResource: ResourceDef = {
       },
       {
         heading: 'Image',
+        span: 1,
         collapsible: true,
         fields: [
           {

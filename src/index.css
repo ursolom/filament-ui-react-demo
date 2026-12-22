@@ -1,3 +1,8 @@
 @import "tailwindcss";
+/* Tailwind v4 automatic content detection skips node_modules, so the
+   utility classes used inside filament-ui-react components would not
+   be generated (80px product images, unstyled layout columns, ...).
+   Point Tailwind at the package dist explicitly. */
+@source "../node_modules/filament-ui-react/dist";
 @import "filament-ui-react/styles.css";
 @import "./demo/styles/demo.css";

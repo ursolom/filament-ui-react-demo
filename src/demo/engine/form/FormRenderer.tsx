@@ -23,6 +23,7 @@ function SectionRenderer({
   operation,
   onChange,
   parent,
+  bare = false,
 }: {
   section: FormSectionDef;
   data: FormData;
@@ -31,6 +32,8 @@ function SectionRenderer({
   operation: 'create' | 'edit';
   onChange: (patch: FormData) => void;
   parent?: DemoRecord;
+  /** Tab content: fields directly in the tab panel, no inner Section. */
+  bare?: boolean;
 }) {
   if (section.visibleWhen && !section.visibleWhen(data, operation)) return null;
   const columns = section.columns ?? 1;
@@ -64,6 +67,7 @@ function SectionRenderer({
       ))}
     </div>
   );
+  if (bare) return body;
   if (!section.heading && !section.description && !section.icon) {
     return <Section>{body}</Section>;
   }
@@ -92,7 +96,7 @@ export interface FormRendererProps {
 }
 
 export function FormRenderer({ schema, data, errors, ctx, operation, onChange, parent }: FormRendererProps) {
-  const renderSection = (index: number): ReactNode => {
+  const renderSection = (index: number, bare = false): ReactNode => {
     const section = schema.sections[index];
     if (!section) return null;
     return (
@@ -105,10 +109,18 @@ export function FormRenderer({ schema, data, errors, ctx, operation, onChange, p
         operation={operation}
         onChange={onChange}
         parent={parent}
+        bare={bare}
       />
     );
   };
-  const renderSections = (indexes: number[]): ReactNode => {
+  const renderSections = (allIndexes: number[], bare = false): ReactNode => {
+    // Hidden sections (edit-only meta rail on create) must not reserve
+    // rail space: simple create forms span the full width (official
+    // main section lg:3 on create / lg:2 on edit).
+    const indexes = allIndexes.filter((i) => {
+      const section = schema.sections[i];
+      return section && (!section.visibleWhen || section.visibleWhen(data, operation));
+    });
     // Rail pattern: 3-column schema mixing span-2 main sections with
     // span-1 rail sections (official product form: main 800 + rail
     // 384, gap 24, top-aligned). Grid auto-placement strands the
@@ -125,8 +137,8 @@ export function FormRenderer({ schema, data, errors, ctx, operation, onChange, p
       const rail = indexes.filter((i) => schema.sections[i]?.span === 1);
       return (
         <div className="fi-demo-form-rail">
-          <div className="fi-demo-form-column">{main.map(renderSection)}</div>
-          <div className="fi-demo-form-column">{rail.map(renderSection)}</div>
+          <div className="fi-demo-form-column">{main.map((i) => renderSection(i, bare))}</div>
+          <div className="fi-demo-form-column">{rail.map((i) => renderSection(i, bare))}</div>
         </div>
       );
     }
@@ -151,6 +163,7 @@ export function FormRenderer({ schema, data, errors, ctx, operation, onChange, p
             }
           >
             <SectionRenderer
+              bare={bare}
               section={section}
               data={data}
               errors={errors}
@@ -173,7 +186,7 @@ export function FormRenderer({ schema, data, errors, ctx, operation, onChange, p
           id: `tab-${i}`,
           label: tab.label,
           icon: tab.icon,
-          content: renderSections(tab.sectionIndexes),
+          content: renderSections(tab.sectionIndexes, true),
         }))}
       />
     );

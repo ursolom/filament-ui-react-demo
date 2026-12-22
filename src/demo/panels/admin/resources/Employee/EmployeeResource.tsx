@@ -78,11 +78,11 @@ const employeeForm: FormSchemaDef = {
           patternMessage: 'The team color must be a hex color.',
         },
         {
-          // TODO-VERIFY: checkbox-list columns(5) has no FieldDef prop.
           name: 'skills',
           kind: 'checkbox-list',
           label: 'Skills',
           span: 'full',
+          columns: 5,
           options: SKILLS.map((skill) => ({ value: skill, label: skill })),
         },
       ],

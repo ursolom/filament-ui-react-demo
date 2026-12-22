@@ -246,6 +246,7 @@ export function FieldRenderer({ field, data, errors, ctx, operation, onChange, p
           value={(value as string[] | null) ?? []}
           onChange={(v) => set(v)}
           options={options}
+          columns={field.columns}
         />
       );
     case 'radio':
@@ -277,8 +278,7 @@ export function FieldRenderer({ field, data, errors, ctx, operation, onChange, p
           {...base}
           value={(value as string | null) ?? null}
           onChange={(v) => set(v)}
-          displayFormat="m/d/Y"
-          prefixIcon={field.prefixIcon ?? 'o-calendar'}
+          suffixIcon={field.suffixIcon ?? 'o-calendar'}
         />
       );
     case 'datetime':
@@ -287,8 +287,7 @@ export function FieldRenderer({ field, data, errors, ctx, operation, onChange, p
           {...base}
           value={(value as string | null) ?? null}
           onChange={(v) => set(v)}
-          displayFormat="m/d/Y H:i"
-          prefixIcon={field.prefixIcon ?? 'o-calendar'}
+          suffixIcon={field.suffixIcon ?? 'o-calendar'}
         />
       );
     case 'time':

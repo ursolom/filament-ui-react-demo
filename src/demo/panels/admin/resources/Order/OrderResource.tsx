@@ -58,7 +58,7 @@ export const OrderResource: ResourceDef = {
     {
       label: 'Order Details',
       schema: {
-        sections: [{ columns: 2, fields: orderDetailsFields() }],
+        sections: [{ columns: 6, fields: orderDetailsFields() }],
       },
     },
     {
@@ -71,7 +71,7 @@ export const OrderResource: ResourceDef = {
   form: {
     columns: 3,
     sections: [
-      { span: 2, columns: 2, fields: orderDetailsFields() },
+      { span: 2, columns: 6, fields: orderDetailsFields() },
       {
         heading: 'Order items',
         span: 2,

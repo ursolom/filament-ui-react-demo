@@ -25,7 +25,7 @@ func TestSeedAndCRUD(t *testing.T) {
 	if !Delete("products", "test_1") {
 		t.Fatal("delete failed")
 	}
-	if len(Search("demo")) == 0 {
+	if len(Search("demo", 0)) == 0 {
 		t.Fatal("search empty")
 	}
 	if Backend() != "memory-seed" {
@@ -156,8 +156,10 @@ func TestPersistCoalescesAndDiffs(t *testing.T) {
 	if !snap.deletes[recordKey{"products", "persist_2"}] || len(snap.deletes) != 1 {
 		t.Errorf("deletes=%v, want only persist_2", snap.deletes)
 	}
-	if snap.stateRaw == nil {
-		t.Error("app_state document missing from flush")
+	// Record writes no longer rewrite the app_state document; the
+	// records table is authoritative for collections.
+	if snap.stateRaw != nil {
+		t.Error("record writes rewrote app_state")
 	}
 
 	// Saving an unchanged envelope mirrors no records.
@@ -214,7 +216,7 @@ func BenchmarkSearch(b *testing.B) {
 	Reset()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if len(Search("demo")) == 0 {
+		if len(Search("demo", 0)) == 0 {
 			b.Fatal("search empty")
 		}
 	}

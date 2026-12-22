@@ -45,7 +45,6 @@ export const AuthorResource: ResourceDef = {
   // §4 layout columns: one Split (from md) of two Stacks.
   // TODO-VERIFY: `icon-github` / `icon-twitter` are custom icon-font
   // names in the original; brand-icon registration is unverified.
-  // Name's medium weight and alignLeft have no ColumnDef equivalent.
   columns: () => [
     {
       name: 'layout',
@@ -55,7 +54,7 @@ export const AuthorResource: ResourceDef = {
           name: 'identity',
           kind: 'layout-stack',
           columns: [
-            { name: 'name', label: 'Name', sortable: true, searchable: true },
+            { name: 'name', label: 'Name', weight: 'medium', sortable: true, searchable: true },
             {
               name: 'email',
               label: 'Email address',

@@ -55,16 +55,13 @@ export function HrDashboard({ ctx }: { ctx: DemoCtx }) {
   const budget = projects.reduce((s, p) => s + num(p.budget), 0);
   const spent = projects.reduce((s, p) => s + num(p.spent), 0);
 
-  if (loading) {
-    return (
-      <DashboardPage heading="HR Dashboard">
-        <DashboardLoading />
-      </DashboardPage>
-    );
-  }
+  // Static chrome (heading) renders immediately; the skeleton
+  // occupies only the widget/data region while data loads.
   return (
     <DashboardPage heading="HR Dashboard">
-
+      {loading ? (
+        <DashboardLoading />
+      ) : (
       <WidgetGrid columns={{ default: 1, lg: 2 }}>
         <HrStatsOverviewWidget
           employees={employees}
@@ -82,6 +79,7 @@ export function HrDashboard({ ctx }: { ctx: DemoCtx }) {
         <UtilizationRateWidget hoursByMonth={hoursByMonth} />
         <BudgetBurnRateWidget budget={budget} spent={spent} />
       </WidgetGrid>
+      )}
     </DashboardPage>
   );
 }
