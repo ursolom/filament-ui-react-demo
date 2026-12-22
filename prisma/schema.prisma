@@ -1,0 +1,401 @@
+// Prisma schema — DB source of truth. 23 demo models + notifications
+// + records/app_state document tables used by the Go API (see docs).
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id String @id
+  name String
+  email String
+  emailVerifiedAt String?
+  password String?
+  rememberToken String?
+  teamIds Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Team {
+  id String @id
+  name String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Brand {
+  id String @id
+  name String
+  slug String
+  website String?
+  description String?
+  position Float
+  isVisible Boolean
+  seoTitle String?
+  seoDescription String?
+  sort Float
+  addressIds Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ProductCategory {
+  id String @id
+  parentId String?
+  name String
+  slug String
+  description String?
+  position Float
+  isVisible Boolean
+  seoTitle String?
+  seoDescription String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Product {
+  id String @id
+  brandId String
+  name String
+  slug String
+  sku String
+  barcode String
+  description String?
+  qty Float
+  securityStock Float
+  featured Boolean
+  isVisible Boolean
+  oldPrice Float?
+  price Float
+  cost Float
+  type String?
+  backorder Boolean
+  requiresShipping Boolean
+  publishedAt String?
+  seoTitle String?
+  seoDescription String?
+  weightValue Float?
+  weightUnit String?
+  heightValue Float?
+  heightUnit String?
+  widthValue Float?
+  widthUnit String?
+  depthValue Float?
+  depthUnit String?
+  volumeValue Float?
+  volumeUnit String?
+  categoryIds Json
+  images Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Customer {
+  id String @id
+  name String
+  email String
+  photo String?
+  phone String
+  birthday String?
+  addressIds Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+}
+
+model Order {
+  id String @id
+  customerId String?
+  number String
+  totalPrice Float
+  status String
+  shippingPrice Float
+  shippingMethod String
+  notes String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+}
+
+model OrderItem {
+  id String @id
+  orderId String?
+  productId String
+  qty Float
+  unitPrice Float
+  sort Float
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model OrderAddress {
+  id String @id
+  addressableType String
+  addressableId String
+  country String
+  street String
+  city String
+  state String
+  zip String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Payment {
+  id String @id
+  orderId String
+  reference String
+  provider String
+  method String
+  amount Float
+  currency String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Address {
+  id String @id
+  country String?
+  street String?
+  city String?
+  state String?
+  zip String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Author {
+  id String @id
+  name String
+  email String
+  photo String?
+  bio String?
+  githubHandle String?
+  twitterHandle String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model PostCategory {
+  id String @id
+  name String
+  slug String
+  description String?
+  isVisible Boolean
+  seoTitle String?
+  seoDescription String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Post {
+  id String @id
+  authorId String
+  postCategoryId String
+  title String
+  slug String
+  content String
+  publishedAt String?
+  seoTitle String?
+  seoDescription String?
+  tags Json
+  image String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Comment {
+  id String @id
+  customerId String?
+  commentableType String
+  commentableId String
+  title String?
+  content String?
+  isVisible Boolean
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Department {
+  id String @id
+  parentId String?
+  name String
+  slug String
+  description String?
+  budget Float
+  headcountLimit Float
+  color String
+  isActive Boolean
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Employee {
+  id String @id
+  departmentId String
+  name String
+  email String
+  phone String
+  dateOfBirth String
+  hireDate String
+  jobTitle String
+  employmentType String
+  salary Float
+  hourlyRate Float
+  teamColor String
+  skills Json
+  metadata String
+  isActive Boolean
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+}
+
+model LeaveRequest {
+  id String @id
+  employeeId String
+  approverId String?
+  type String
+  status String
+  startDate String
+  endDate String
+  startTime String?
+  endTime String?
+  daysRequested Float
+  reason String?
+  reviewerNotes String?
+  reviewedAt String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Project {
+  id String @id
+  departmentId String
+  name String
+  slug String
+  description String?
+  color String
+  status String
+  priority String
+  budget Float
+  spent Float
+  estimatedHours Float
+  actualHours Float
+  startDate String
+  endDate String
+  plan Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+}
+
+model Task {
+  id String @id
+  projectId String
+  assignedTo String?
+  title String
+  description String?
+  status String
+  priority String
+  estimatedHours Float
+  actualHours Float
+  dueDate String?
+  completedAt String?
+  labels Json
+  sort Float
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Timesheet {
+  id String @id
+  employeeId String
+  taskId String?
+  projectId String
+  date String
+  hours Float
+  minutes Float
+  description String?
+  isBillable Boolean
+  hourlyRate Float
+  totalCost Float
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Expense {
+  id String @id
+  employeeId String
+  projectId String?
+  expenseNumber String
+  status String
+  category String
+  description String?
+  totalAmount Float
+  currency String
+  submittedAt String?
+  approvedAt String?
+  approvedBy String?
+  receiptPath String?
+  notes String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ExpenseLine {
+  id String @id
+  expenseId String
+  description String
+  amount Float
+  quantity Float
+  unitPrice Float
+  date String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model DatabaseNotification {
+  id String @id
+  userId String
+  title String
+  body String?
+  status String?
+  actions Json?
+  readAt String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Record {
+  collection String
+  id String
+  data Json
+  @@id([collection, id])
+  @@map("records")
+}
+
+model AppState {
+  id Int @id
+  data Json
+  @@map("app_state")
+}
+
+// Auth accounts for the Go credential API (internal/auth).
+// Table/columns match the Go store exactly:
+// auth_users(id, email unique, name, password_hash, created_at).
+// passwordHash is `pbkdf2$210000$saltB64$hashB64` (PBKDF2-HMAC-SHA256).
+model AuthUser {
+  id           String   @id
+  email        String   @unique
+  name         String
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@map("auth_users")
+}

@@ -1,0 +1,8 @@
+node_modules/
+.next/
+.go-toolchain/
+.go-path/
+.env
+.env*.local
+*.tsbuildinfo
+next-env.d.ts

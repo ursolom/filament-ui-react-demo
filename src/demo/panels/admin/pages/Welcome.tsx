@@ -1,0 +1,50 @@
+/** DEMO-DASHBOARD-001 — Welcome dashboard page. */
+
+import { DashboardPage } from 'filament-ui-react/components/panels';
+import { AccountWidget } from 'filament-ui-react/components/widgets';
+import { FilamentInfoWidget } from 'filament-ui-react/components/widgets';
+import { WidgetGrid } from 'filament-ui-react/components/widgets';
+import { sessionUser } from 'filament-ui-react/state';
+import { useSimulatedLoading } from '../../../lib/latency';
+import { type DemoCtx } from '../../../types';
+import { DashboardLoading } from '../widgets/DashboardLoading';
+import { FeaturesOverview } from '../widgets/FeaturesOverview';
+
+export function WelcomeDashboard({ ctx }: { ctx: DemoCtx }) {
+  const user = sessionUser(ctx.state);
+  const loading = useSimulatedLoading('dashboard:welcome');
+  if (loading) {
+    return (
+      <DashboardPage heading="Welcome to the Filament Demo!">
+        <DashboardLoading />
+      </DashboardPage>
+    );
+  }
+  return (
+    <DashboardPage heading="Welcome to the Filament Demo!">
+      <WidgetGrid columns={{ default: 1, lg: 2 }}>
+        <AccountWidget
+          user={
+            user
+              ? {
+                  // Official demo account is "Demo User"; the seed names
+                  // the same account "Admin" (sidebar name is out of scope).
+                  name: user.name === 'Admin' ? 'Demo User' : user.name,
+                }
+              : null
+          }
+          heading="Welcome"
+          subline={user?.name === 'Admin' ? 'Demo User' : user?.name}
+          onLogout={() => {
+            ctx.store.logout();
+            ctx.navigate('/admin/login');
+          }}
+        />
+        <FilamentInfoWidget version="5.12.3" />
+        <div className="fi-demo-widget-full">
+          <FeaturesOverview ctx={ctx} />
+        </div>
+      </WidgetGrid>
+    </DashboardPage>
+  );
+}

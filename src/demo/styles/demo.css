@@ -1,0 +1,455 @@
+/**
+ * Phase 6 — Demo screen layout helpers.
+ * Tokens only (var(--fi-*) from src/tokens); no hard-coded colors.
+ * Feature-category accent colors map to semantic token ramps.
+ */
+
+.fi-demo-form-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--fi-demo-cols, 1), minmax(0, 1fr));
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (max-width: 64rem) {
+  .fi-demo-form-outer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fi-demo-form-outer > .fi-demo-form-cell {
+    grid-column: 1 / -1 !important;
+  }
+}
+
+@media (max-width: 40rem) {
+  .fi-demo-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fi-demo-form-cell {
+    grid-column: 1 / -1 !important;
+  }
+}
+
+.fi-demo-form-cell {
+  min-width: 0;
+}
+
+/* Rail pattern (official product form): main column + right rail,
+   top-aligned, gap 24. 50fr/24fr of the 1216px content inner width
+   at 1600px viewport gives ~805/387 (official 800/384). Sections
+   stack inside each column instead of stranding the rail under the
+   main column via grid auto-placement. */
+.fi-demo-form-rail {
+  display: grid;
+  grid-template-columns: minmax(0, 50fr) minmax(0, 24fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.fi-demo-form-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+  min-width: 0;
+}
+
+@media (max-width: 64rem) {
+  .fi-demo-form-rail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Infolist outer grids (engine) share the section spans: dense flow
+   backfills the rail column instead of leaving a ~400px hole. */
+.fi-demo-form-outer {
+  grid-auto-flow: dense;
+}
+
+.fi-demo-repeater-item {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+
+.fi-demo-relation-managers {
+  margin-top: 1.5rem;
+}
+
+.fi-demo-widget-full {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.fi-demo-page-heading {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 2rem;
+  color: var(--role-text, inherit);
+}
+
+.fi-demo-notice {
+  margin-bottom: 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--role-border, currentColor);
+  font-size: 0.875rem;
+}
+
+.fi-demo-subnav {
+  display: flex;
+  gap: 0.25rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--role-border, transparent);
+}
+
+.fi-demo-subnav-item {
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: inherit;
+}
+
+.fi-demo-subnav-item[data-active] {
+  border-bottom-color: var(--primary-600, currentColor);
+  color: var(--primary-600, inherit);
+}
+
+.fi-demo-entry-label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  margin-bottom: 0.5rem;
+}
+
+.fi-demo-entry-placeholder {
+  font-size: 0.875rem;
+  opacity: 0.6;
+}
+
+/* Projects table progress cell: bar + percent on one line. */
+.fi-demo-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+
+.fi-demo-progress-track {
+  display: inline-block;
+  inline-size: 6rem;
+  block-size: 0.5rem;
+  border-radius: 9999px;
+  background-color: var(--role-hover-fill);
+  overflow: hidden;
+}
+
+.fi-demo-progress-fill {
+  display: block;
+  block-size: 100%;
+  border-radius: 9999px;
+  background-color: var(--primary-600);
+}
+
+.dark .fi-demo-progress-fill {
+  background-color: var(--primary-500);
+}
+
+.fi-demo-progress-label {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Auth surfaces */
+.fi-demo-auth {
+  min-height: 100dvh;
+  inline-size: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.fi-demo-auth-logo {
+  /* Official filament wordmark, ~120x28. */
+  font-size: 1.625rem;
+  line-height: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.fi-demo-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: min(22rem, 80vw);
+}
+
+/* FeaturesOverview (DEMO-WIDGET-014) */
+.fi-demo-features-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.fi-demo-features-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.75rem;
+  background: var(--primary-600, currentColor);
+  color: white;
+  flex-shrink: 0;
+}
+
+.fi-demo-features-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.fi-demo-features-heading h2 {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.fi-demo-features-heading p {
+  font-size: 0.875rem;
+  opacity: 0.7;
+}
+
+.fi-demo-features-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: currentColor;
+  margin-inline-end: 0.375rem;
+  animation: fi-demo-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes fi-demo-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.fi-demo-features-masonry {
+  columns: 1;
+  column-gap: 1.5rem;
+}
+
+@media (min-width: 48rem) {
+  .fi-demo-features-masonry {
+    columns: 2;
+  }
+}
+
+@media (min-width: 80rem) {
+  .fi-demo-features-masonry {
+    columns: 3;
+  }
+}
+
+.fi-demo-features-card {
+  break-inside: avoid;
+  margin-bottom: 1.5rem;
+  border: 1px solid var(--role-border, transparent);
+  border-radius: 0.75rem;
+  overflow: hidden;
+}
+
+.fi-demo-features-accent {
+  height: 1px;
+  background: var(--primary-500, currentColor);
+}
+
+.fi-demo-features-accent[data-color='emerald'],
+.fi-demo-features-card-tile[data-color='emerald'],
+.fi-demo-features-row-dot[data-color='emerald'] {
+  --fi-demo-accent: var(--success-500, currentColor);
+}
+.fi-demo-features-accent[data-color='violet'],
+.fi-demo-features-card-tile[data-color='violet'],
+.fi-demo-features-row-dot[data-color='violet'],
+.fi-demo-features-accent[data-color='purple'],
+.fi-demo-features-card-tile[data-color='purple'],
+.fi-demo-features-row-dot[data-color='purple'] {
+  --fi-demo-accent: oklch(0.627 0.265 303.9); /* purple-500 */
+}
+.fi-demo-features-accent[data-color='amber'],
+.fi-demo-features-card-tile[data-color='amber'],
+.fi-demo-features-row-dot[data-color='amber'] {
+  --fi-demo-accent: var(--warning-500, currentColor);
+}
+.fi-demo-features-accent[data-color='rose'],
+.fi-demo-features-card-tile[data-color='rose'],
+.fi-demo-features-row-dot[data-color='rose'],
+.fi-demo-features-accent[data-color='pink'],
+.fi-demo-features-card-tile[data-color='pink'],
+.fi-demo-features-row-dot[data-color='pink'] {
+  --fi-demo-accent: oklch(0.656 0.241 354.308); /* pink-500 */
+}
+.fi-demo-features-accent[data-color='gray'],
+.fi-demo-features-card-tile[data-color='gray'],
+.fi-demo-features-row-dot[data-color='gray'] {
+  --fi-demo-accent: var(--gray-400, currentColor);
+}
+.fi-demo-features-accent[data-color='blue'],
+.fi-demo-features-card-tile[data-color='blue'],
+.fi-demo-features-row-dot[data-color='blue'],
+.fi-demo-features-accent[data-color='cyan'],
+.fi-demo-features-card-tile[data-color='cyan'],
+.fi-demo-features-row-dot[data-color='cyan'] {
+  --fi-demo-accent: var(--primary-500, currentColor);
+}
+
+.fi-demo-features-accent {
+  background: var(--fi-demo-accent, var(--primary-500, currentColor));
+}
+
+.fi-demo-features-card-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem 1rem 0.5rem;
+}
+
+.fi-demo-features-card-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.5rem;
+  color: var(--fi-demo-accent, inherit);
+  background: color-mix(in oklch, var(--fi-demo-accent, var(--primary-500)) 14%, transparent);
+  border: 1px solid color-mix(in oklch, var(--fi-demo-accent, var(--primary-500)) 25%, transparent);
+  flex-shrink: 0;
+}
+
+.fi-demo-features-card-title {
+  font-weight: 600;
+  font-size: 0.9375rem;
+}
+
+.fi-demo-features-card-count {
+  font-size: 0.8125rem;
+  opacity: 0.65;
+}
+
+.fi-demo-features-list {
+  list-style: none;
+  margin: 0;
+  padding: 0.5rem;
+}
+
+.fi-demo-features-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  width: 100%;
+  text-align: start;
+  padding: 0.5rem;
+  border: none;
+  background: none;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+
+.fi-demo-features-row:hover {
+  background: var(--role-hover-fill, transparent);
+}
+
+.fi-demo-features-row-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  margin-top: 0.375rem;
+  flex-shrink: 0;
+  background: var(--fi-demo-accent, currentColor);
+}
+
+.fi-demo-features-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.fi-demo-features-row-name {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.fi-demo-features-chip {
+  background: var(--gray-200, transparent);
+  color: var(--gray-700, inherit);
+}
+
+.dark .fi-demo-features-chip {
+  background: var(--gray-800, transparent);
+  color: var(--gray-300, inherit);
+}
+
+.fi-demo-features-row-desc {
+  font-size: 0.8125rem;
+  opacity: 0.65;
+}
+
+.fi-demo-features-row > svg {
+  opacity: 0;
+  transition: opacity 75ms ease;
+  margin-top: 0.25rem;
+  flex-shrink: 0;
+}
+
+.fi-demo-features-row:hover > svg {
+  opacity: 0.7;
+}
+
+/* Dashboard skeleton: gray bars, unified with table skeleton. */
+.fi-demo-skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.5rem;
+  border-radius: 0.75rem;
+  background-color: var(--role-surface-bg);
+  box-shadow:
+    0 0 0 1px var(--role-ring-surface),
+    0 1px 2px 0 color-mix(in oklch, var(--gray-950) 5%, transparent);
+}
+.fi-demo-skeleton-bar {
+  display: block;
+  height: 1rem;
+  min-width: 2rem;
+  border-radius: var(--radius-small);
+  background-color: var(--gray-300);
+  animation: fi-demo-skeleton-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+.dark .fi-demo-skeleton-bar {
+  background-color: color-mix(in oklch, white 18%, transparent);
+}
+@keyframes fi-demo-skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fi-demo-skeleton-bar { animation: none; }
+}
