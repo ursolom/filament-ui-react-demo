@@ -87,6 +87,9 @@ export interface ResourceTabDef {
   badge?: (ctx: DemoCtx) => string | number | undefined;
   /** Predicate over records; undefined = all. */
   filter?: (record: DemoRecord, ctx: DemoCtx) => boolean;
+  /** Server equivalent of `filter` as exact-match fields, sent as
+   *  filter[field]=value on the list request (tab = server filter). */
+  serverFilter?: Record<string, string>;
 }
 
 export interface ResourceDef {

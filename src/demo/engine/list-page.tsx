@@ -1,6 +1,20 @@
-/** ListRecords / ManageRecords page template for a resource descriptor. */
+/** ListRecords / ManageRecords page template for a resource descriptor.
+ *
+ * Data: the list is server-driven (useServerList) — one request per
+ * page/search/filter/sort change at exactly the UI page size
+ * (default 10), DTO fields only, relation labels included in each
+ * row. The package DataTable has no server mode yet, so in server
+ * mode it renders the single fetched page with paginated={false}
+ * and the demo renders the Pagination footer from the response
+ * metadata; its client pipeline is neutralised (filters already
+ * applied server-side, search reported via onQueryChange). When
+ * the API is unreachable the local seed store renders client-side
+ * exactly as before. ManageRecords keeps the client table (modal
+ * edit needs full records) but still fetches only one page.
+ */
 
 import {
+  useEffect,
   useMemo,
   useState,
 } from 'react';
@@ -9,12 +23,25 @@ import {
   ListRecordsPage,
   ManageRecordsPage,
 } from 'filament-ui-react/components/panels';
-import { applyFilters } from 'filament-ui-react/components/tables';
+import { Pagination } from 'filament-ui-react/components/primitives';
+import {
+  DataTable,
+  applyFilters,
+} from 'filament-ui-react/components/tables';
 import {
   type ColumnDef,
+  type FilterDef,
   type TableQueryState,
   getPathValue,
 } from 'filament-ui-react/components/tables';
+import { RELATIONSHIPS } from 'filament-ui-react/state';
+import { useServerList } from '../hooks/useServerList';
+import {
+  PAGE_SIZE_OPTIONS,
+  fetchOptions,
+  labelFieldFor,
+  type SelectOption,
+} from '../lib/data-api';
 import { StatsOverviewWidget } from 'filament-ui-react/components/widgets';
 import { useSimulatedLoading } from '../lib/latency';
 import {
@@ -81,6 +108,60 @@ function ResourceListPageInner({
   }, [baseRecords, activeTab, def]);
 
   const filters = def.filters?.(ctx);
+
+  // --- Server-driven page (see header) ---------------------------
+  const columnsRaw =
+    def.slug === 'shop/products'
+      ? def
+          .columns(ctx)
+          .map((column) =>
+            column.kind === 'image'
+              ? { ...column, square: true, circular: false }
+              : column,
+          )
+      : def.columns(ctx);
+  const activeTabDef = def.tabs?.find((t) => t.id === activeTab);
+  const server = useServerList({
+    collection: def.collection,
+    columns: columnsRaw,
+    filterDefs: filters,
+    recordTitleField: def.recordTitleField,
+    extraFilters: activeTabDef?.serverFilter,
+    defaultSort: def.defaultSort,
+  });
+  const serverMode = server.page !== null && def.archetype !== 'manage';
+  // DTO rows merged over the local record so row actions that read
+  // non-DTO fields keep working; DTO/label values win for display.
+  const serverRows: DemoRecord[] = (server.page?.data ?? []).map((dto) => ({
+    ...(ctx.get(def.collection, dto.id) ?? {}),
+    ...dto,
+  }));
+  // Relation filter options from the async options endpoint
+  // (limit=50), replacing ctx.all() dumps; local options show
+  // until the response lands.
+  const [relationOptions, setRelationOptions] = useState<
+    Record<string, SelectOption[]>
+  >({});
+  useEffect(() => {
+    let cancelled = false;
+    for (const filter of filters ?? []) {
+      const field = filter.attribute ?? filter.name;
+      const relation = RELATIONSHIPS[def.collection].find(
+        (r) => r.kind === 'belongsTo' && r.foreignKey === field,
+      );
+      if (!relation) continue;
+      fetchOptions(relation.target, '', undefined, 50).then((options) => {
+        if (!cancelled && options.length) {
+          setRelationOptions((prev) => ({ ...prev, [filter.name]: options }));
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+    // Filter defs are descriptor-stable per resource.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [def.collection]);
 
   // Tab badges count the currently filtered results (table filters +
   // search + per-column search, before the tab's own predicate), so a
@@ -190,22 +271,45 @@ function ResourceListPageInner({
           defaultBulkActions(def, ctx)
         );
 
+  // In server mode the client pipeline must not re-filter/re-search
+  // the single fetched page: search is reported to the server via
+  // onQueryChange (searchable flags stripped, search box kept via
+  // `searchable`), filters pass through (already applied), and
+  // relation columns read the DTO label (projectName) instead of
+  // resolving through a locally-held related collection.
+  const adaptColumns = (cols: ColumnDef<DemoRecord>[]): ColumnDef<DemoRecord>[] =>
+    cols.map((column) => {
+      const labelField = labelFieldFor(def.collection, column.name);
+      return {
+        ...column,
+        searchable: serverMode ? false : column.searchable,
+        individuallySearchable: serverMode
+          ? false
+          : column.individuallySearchable,
+        columns: column.columns ? adaptColumns(column.columns) : column.columns,
+        getState: labelField
+          ? (record: DemoRecord) =>
+              (record[labelField] as string | undefined) ||
+              column.getState?.(record) ||
+              null
+          : column.getState,
+      };
+    });
+  const adaptFilters = (
+    defs: FilterDef<DemoRecord>[] | undefined,
+  ): FilterDef<DemoRecord>[] | undefined =>
+    defs?.map((filter) => ({
+      ...filter,
+      options: relationOptions[filter.name] ?? filter.options,
+      apply: serverMode ? () => true : filter.apply,
+    }));
+
   const tableProps = {
-    isLoading: tableLoading,
-    records: tableLoading ? [] : records,
-    // Official Products thumb is square-cornered (radius 0), so the
-    // image column is corrected here like filtersLayout below.
-    columns:
-      def.slug === 'shop/products'
-        ? def
-            .columns(ctx)
-            .map((column) =>
-              column.kind === 'image'
-                ? { ...column, square: true, circular: false }
-                : column,
-            )
-        : def.columns(ctx),
-    filters,
+    isLoading: tableLoading || (server.loading && !server.page),
+    records: tableLoading ? [] : serverMode ? serverRows : records,
+    searchable: columnsRaw.some((c) => c.searchable) || undefined,
+    columns: adaptColumns(columnsRaw),
+    filters: adaptFilters(filters),
     // Official Products table: FiltersLayout::AboveContentCollapsible
     // (full-width query-builder panel above the content). The resource
     // def still says 'dropdown', so the layout is corrected here.
@@ -249,7 +353,10 @@ function ResourceListPageInner({
     onRecordUpdate: (record: DemoRecord, column: string, value: unknown) => {
       ctx.store.update(def.collection, record.id, { [column]: value } as never);
     },
-    onQueryChange: setQuery,
+    onQueryChange: (next: TableQueryState) => {
+      setQuery(next);
+      server.onQueryChange(next);
+    },
   };
 
   const headerWidgets = def.headerStats ? (
@@ -360,7 +467,26 @@ function ResourceListPageInner({
       }))}
       activeTabId={activeTab}
       onTabChange={setActiveTab}
-      table={tableProps}
+      table={serverMode ? undefined : tableProps}
+      tableSlot={
+        serverMode && server.page ? (
+          <>
+            <DataTable<DemoRecord> {...tableProps} paginated={false} />
+            <div className="fi-ta-pagination-ctn">
+              <Pagination
+                page={server.page.page}
+                pageCount={Math.max(1, server.page.totalPages)}
+                total={server.page.total}
+                perPage={server.perPage}
+                pageOptions={[...PAGE_SIZE_OPTIONS]}
+                loading={server.loading}
+                onPageChange={server.setPage}
+                onPerPageChange={server.setPerPage}
+              />
+            </div>
+          </>
+        ) : undefined
+      }
     />
   );
 }

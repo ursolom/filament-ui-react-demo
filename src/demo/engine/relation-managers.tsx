@@ -5,6 +5,16 @@ import {
   RelationManager,
   RelationManagers,
 } from 'filament-ui-react/components/panels';
+import { useEffect, useState } from 'react';
+import type { CollectionName } from 'filament-ui-react/state';
+import {
+  DEFAULT_PER_PAGE,
+  fetchOptions,
+  fetchRelationPage,
+  includeFor,
+  listFieldsFor,
+  type SelectOption,
+} from '../lib/data-api';
 import { useSimulatedLoading } from '../lib/latency';
 import {
   BLOCKED_DELETE_MESSAGE,
@@ -32,16 +42,65 @@ import { InfolistRenderer } from './infolist';
 export function RelationManagerNode({
   manager,
   parent,
+  parentCollection,
   ctx,
 }: {
   manager: RelationManagerDef;
   parent: DemoRecord;
+  parentCollection?: CollectionName;
   ctx: DemoCtx;
 }) {
   const tableLoading = useSimulatedLoading(
     `relation:${manager.relationship}:${parent.id}`,
   );
-  const rows = manager.rows(ctx, parent);
+  const localRows = manager.rows(ctx, parent);
+  // Lazy scoped fetch on open (managers are isLazy): exactly one
+  // relation page at the UI page size with include labels, never
+  // the whole related collection. DTOs merge over local rows for
+  // display; the manager table itself stays client-paginated over
+  // the local store until the package table gains a server mode.
+  const [serverRows, setServerRows] = useState<DemoRecord[] | null>(null);
+  const [associateOptions, setAssociateOptions] = useState<
+    SelectOption[] | null
+  >(null);
+  useEffect(() => {
+    if (!parentCollection) return;
+    const controller = new AbortController();
+    fetchRelationPage(
+      parentCollection,
+      parent.id,
+      manager.collection,
+      {
+        page: 1,
+        perPage: DEFAULT_PER_PAGE,
+        include: includeFor(manager.collection),
+        fields: listFieldsFor(
+          manager.collection,
+          manager.columns(ctx, parent),
+          'name',
+        ),
+      },
+      controller.signal,
+    ).then((page) => {
+      if (!controller.signal.aborted && page) setServerRows(page.data);
+    });
+    if (manager.associate) {
+      fetchOptions(manager.collection, '', undefined, 50).then((options) => {
+        if (!controller.signal.aborted && options.length) {
+          setAssociateOptions(options);
+        }
+      });
+    }
+    return () => controller.abort();
+    // One scoped fetch per manager open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parentCollection, parent.id, manager.collection]);
+  const rows = serverRows
+    ? localRows.map((row) => ({
+        ...row,
+        ...(serverRows.find((dto) => dto.id === row.id) ?? {}),
+      }))
+    : localRows;
   const formFields = manager.form ? allFields(manager.form) : [];
   const modalForm = manager.form
     ? (formCtx: {
@@ -140,7 +199,9 @@ export function RelationManagerNode({
       associateLabel={manager.associate?.label}
       detachLabel={manager.detach?.label}
       associateOptions={
-        manager.associate ? manager.associate.options(ctx, parent) : undefined
+        manager.associate
+          ? (associateOptions ?? manager.associate.options(ctx, parent))
+          : undefined
       }
       onAssociate={
         manager.associate
@@ -212,10 +273,12 @@ export function RelationManagerNode({
 export function RelationManagersNode({
   managers,
   parent,
+  parentCollection,
   ctx,
 }: {
   managers: RelationManagerDef[];
   parent: DemoRecord;
+  parentCollection?: CollectionName;
   ctx: DemoCtx;
 }) {
   if (!managers.length) return null;
@@ -227,7 +290,12 @@ export function RelationManagersNode({
         icon: manager.icon,
         isLazy: true,
         content: () => (
-          <RelationManagerNode manager={manager} parent={parent} ctx={ctx} />
+          <RelationManagerNode
+            manager={manager}
+            parent={parent}
+            parentCollection={parentCollection}
+            ctx={ctx}
+          />
         ),
       }))}
     />

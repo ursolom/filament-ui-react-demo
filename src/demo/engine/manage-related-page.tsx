@@ -49,6 +49,7 @@ function ResourceManageRelatedPageInner({
         <RelationManagerNode
           manager={def.manageRelated.manager}
           parent={record}
+          parentCollection={def.collection}
           ctx={ctx}
         />
       }

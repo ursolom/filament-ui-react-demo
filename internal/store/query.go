@@ -42,10 +42,17 @@ const (
 )
 
 // Query is one collection listing request. Page is 1-based;
-// PerPage defaults to 25 and is capped at 100. Sort is a field
-// name ("" = by id), Dir "asc" (default) or "desc". Filters are
-// exact matches on the field's text form (data->>'field' in SQL).
-// Search is a case-insensitive substring match over the record.
+// PerPage defaults to 25; values above 100 are invalid (400), not
+// silently capped — a client asking for more than the UI shows is
+// a bug to surface, not accommodate. Sort is a field name ("" = by
+// id; an include label field like "projectName" sorts by the
+// joined label), Dir "asc" (default) or "desc". Filters are exact
+// matches on the field's text form (data->>'field' in SQL).
+// Search is a case-insensitive substring match over the record
+// (and included relation labels). Include names belongsTo
+// relations whose labels ride each row DTO as `<relation>Name`
+// (see relations.go). Fields projects the DTO to those fields
+// (+id, +include labels): list pages request only their columns.
 type Query struct {
 	Page    int
 	PerPage int
@@ -53,6 +60,8 @@ type Query struct {
 	Sort    string
 	Dir     string
 	Filters map[string]string
+	Include []string
+	Fields  []string
 }
 
 func (q *Query) normalize() error {
@@ -63,7 +72,10 @@ func (q *Query) normalize() error {
 		q.PerPage = defaultPerPage
 	}
 	if q.PerPage > maxPerPage {
-		q.PerPage = maxPerPage
+		return fmt.Errorf("%w: perPage must be at most %d", ErrInvalidQuery, maxPerPage)
+	}
+	if err := validateFields(q.Fields); err != nil {
+		return err
 	}
 	if q.Dir == "" {
 		q.Dir = "asc"
@@ -178,6 +190,10 @@ func queryCollection(coll string, q Query, rel *relationSpec) (Page, bool, error
 	if err := q.normalize(); err != nil {
 		return Page{}, false, err
 	}
+	includes, err := resolveIncludes(coll, q.Include)
+	if err != nil {
+		return Page{}, false, err
+	}
 	ensureLoaded()
 	mu.RLock()
 	_, known := entitiesLocked()[coll].(map[string]any)
@@ -189,14 +205,34 @@ func queryCollection(coll string, q Query, rel *relationSpec) (Page, bool, error
 		// Flush write-behind changes first so SQL sees every
 		// record the in-memory envelope already accepted.
 		Flush()
-		page, err := queryCollectionSQL(coll, q, rel)
+		page, err := queryCollectionSQL(coll, q, rel, includes)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "store: query:", err)
 			return Page{}, true, err
 		}
 		return page, true, nil
 	}
-	return queryCollectionMemory(coll, q, rel), true, nil
+	return queryCollectionMemory(coll, q, rel, includes), true, nil
+}
+
+// projectPage applies DTO field projection to a finished page
+// (include labels already merged into each row survive).
+func projectPage(page Page, fields []string) Page {
+	if len(fields) == 0 {
+		return page
+	}
+	for i, raw := range page.Data {
+		if rec, ok := raw.(map[string]any); ok {
+			labels := map[string]any{}
+			for k, v := range rec {
+				if strings.HasSuffix(k, "Name") {
+					labels[k] = v
+				}
+			}
+			page.Data[i] = projectDTO(rec, fields, labels)
+		}
+	}
+	return page
 }
 
 // --- SQL path -------------------------------------------------------
@@ -204,9 +240,9 @@ func queryCollection(coll string, q Query, rel *relationSpec) (Page, bool, error
 // buildQuerySQL renders the COUNT and page queries for one
 // collection listing. Only validated field names and the whitelisted
 // direction are interpolated; all values are bound parameters.
-func buildQuerySQL(coll string, q Query, rel *relationSpec) (countSQL, dataSQL string, args []any) {
+func buildQuerySQL(coll string, q Query, rel *relationSpec, includes []BelongsTo) (countSQL, dataSQL string, args []any) {
 	var where strings.Builder
-	where.WriteString("collection = $1")
+	where.WriteString("r.collection = $1")
 	args = []any{coll}
 	next := func(v any) string {
 		args = append(args, v)
@@ -217,7 +253,7 @@ func buildQuerySQL(coll string, q Query, rel *relationSpec) (countSQL, dataSQL s
 		// name, but validate anyway before interpolating.
 		if ValidField(rel.fkField) && ValidField(rel.fkArrayField) {
 			fmt.Fprintf(&where,
-				" AND (data->>'%s' = %s OR (jsonb_typeof(data->'%s') = 'array' AND data->'%s' @> to_jsonb(%s::text)) OR id = ANY(%s::text[]))",
+				" AND (r.data->>'%s' = %s OR (jsonb_typeof(r.data->'%s') = 'array' AND r.data->'%s' @> to_jsonb(%s::text)) OR r.id = ANY(%s::text[]))",
 				rel.fkField, next(rel.parentID),
 				rel.fkArrayField, rel.fkArrayField, next(rel.parentID),
 				next(rel.childIDs))
@@ -230,28 +266,54 @@ func buildQuerySQL(coll string, q Query, rel *relationSpec) (countSQL, dataSQL s
 	}
 	sort.Strings(fields)
 	for _, f := range fields {
-		fmt.Fprintf(&where, " AND data->>'%s' = %s", f, next(q.Filters[f]))
+		fmt.Fprintf(&where, " AND r.data->>'%s' = %s", f, next(q.Filters[f]))
+	}
+	// Include joins: one LEFT JOIN per belongsTo relation, labels
+	// resolved inside this single query (no N+1, no extra request).
+	joins := ""
+	labelExpr := map[string]string{} // label field -> SQL expression
+	for i, inc := range includes {
+		alias := fmt.Sprintf("j%d", i)
+		joins += fmt.Sprintf(" LEFT JOIN records %s ON %s.collection = %s AND %s.id = r.data->>'%s'",
+			alias, alias, next(inc.Target), alias, inc.ForeignKey)
+		labelExpr[inc.LabelField()] = fmt.Sprintf("COALESCE(%s.data->>'%s', '')", alias, LabelFieldFor(inc.Target))
 	}
 	if q.Search != "" {
-		fmt.Fprintf(&where, ` AND data::text ILIKE %s ESCAPE '\'`, next("%"+escapeLike(q.Search)+"%"))
+		pattern := next("%" + escapeLike(q.Search) + "%")
+		conds := []string{fmt.Sprintf(`r.data::text ILIKE %s ESCAPE '\'`, pattern)}
+		for _, expr := range labelExpr {
+			conds = append(conds, fmt.Sprintf(`%s ILIKE %s ESCAPE '\'`, expr, pattern))
+		}
+		fmt.Fprintf(&where, " AND (%s)", strings.Join(conds, " OR "))
 	}
 
 	dir := "ASC"
 	if q.Dir == "desc" {
 		dir = "DESC"
 	}
-	order := "id ASC"
-	if q.Sort != "" {
+	order := "r.id ASC"
+	if expr, isLabel := labelExpr[q.Sort]; q.Sort != "" && isLabel {
+		// Sort by the joined relation label, not the FK id.
+		order = fmt.Sprintf("%s %s NULLS LAST, r.id ASC", expr, dir)
+	} else if q.Sort != "" {
 		// Numeric values sort numerically, everything else by its
 		// text form; missing/null values last in both directions;
 		// id breaks ties. The memory path mirrors this exactly.
 		order = fmt.Sprintf(
-			"(CASE WHEN jsonb_typeof(data->'%s') = 'number' THEN (data->>'%s')::numeric END) %s NULLS LAST, "+
-				"(data->>'%s') %s NULLS LAST, id ASC",
+			"(CASE WHEN jsonb_typeof(r.data->'%s') = 'number' THEN (r.data->>'%s')::numeric END) %s NULLS LAST, "+
+				"(r.data->>'%s') %s NULLS LAST, r.id ASC",
 			q.Sort, q.Sort, dir, q.Sort, dir)
 	}
-	countSQL = "SELECT COUNT(*) FROM records WHERE " + where.String()
-	dataSQL = "SELECT data FROM records WHERE " + where.String() +
+	selectExpr := "r.data"
+	if len(includes) > 0 {
+		pairs := make([]string, 0, len(includes))
+		for _, inc := range includes {
+			pairs = append(pairs, fmt.Sprintf("'%s', %s", inc.LabelField(), labelExpr[inc.LabelField()]))
+		}
+		selectExpr = "r.data || jsonb_build_object(" + strings.Join(pairs, ", ") + ")"
+	}
+	countSQL = "SELECT COUNT(*) FROM records r" + joins + " WHERE " + where.String()
+	dataSQL = "SELECT " + selectExpr + " FROM records r" + joins + " WHERE " + where.String() +
 		" ORDER BY " + order + " LIMIT " + next(q.PerPage) +
 		" OFFSET " + next((q.Page-1)*q.PerPage)
 	return countSQL, dataSQL, args
@@ -262,16 +324,18 @@ func escapeLike(s string) string {
 	return r.Replace(s)
 }
 
-func queryCollectionSQL(coll string, q Query, rel *relationSpec) (Page, error) {
-	countSQL, dataSQL, args := buildQuerySQL(coll, q, rel)
+func queryCollectionSQL(coll string, q Query, rel *relationSpec, includes []BelongsTo) (Page, error) {
+	countSQL, dataSQL, args := buildQuerySQL(coll, q, rel, includes)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	var total int
+	countQuery() // COUNT
 	// The count query takes every arg except LIMIT/OFFSET.
 	if err := pool.QueryRow(ctx, countSQL, args[:len(args)-2]...).Scan(&total); err != nil {
 		return Page{}, err
 	}
+	countQuery() // page (+ include JOIN labels in the same query)
 	rows, err := pool.Query(ctx, dataSQL, args...)
 	if err != nil {
 		return Page{}, err
@@ -292,14 +356,15 @@ func queryCollectionSQL(coll string, q Query, rel *relationSpec) (Page, error) {
 	if err := rows.Err(); err != nil {
 		return Page{}, err
 	}
-	return makePage(data, total, q), nil
+	return projectPage(makePage(data, total, q), q.Fields), nil
 }
 
 // --- Memory path (same semantics, no database) ----------------------
 
-func queryCollectionMemory(coll string, q Query, rel *relationSpec) Page {
+func queryCollectionMemory(coll string, q Query, rel *relationSpec, includes []BelongsTo) Page {
 	mu.RLock()
 	defer mu.RUnlock()
+	countQuery() // one batched pass over the collection
 	recs, _ := entitiesLocked()[coll].(map[string]any)
 	type entry struct {
 		id  string
@@ -317,10 +382,30 @@ func queryCollectionMemory(coll string, q Query, rel *relationSpec) Page {
 		if !filtersMatch(rec, q.Filters) {
 			continue
 		}
-		if q.Search != "" && !recordMatches(rec, q.Search) {
-			continue
-		}
 		matched = append(matched, entry{id, rec})
+	}
+	// Include labels are resolved once, batched per target
+	// collection, before search/sort so both can use the label
+	// (search "project name", sort by projectName) exactly like
+	// the SQL JOIN path.
+	if len(includes) > 0 {
+		rows := make([]map[string]any, len(matched))
+		for i, e := range matched {
+			rows[i] = e.rec
+		}
+		rows = enrichLabelsLocked(rows, includes)
+		for i := range matched {
+			matched[i].rec = rows[i]
+		}
+	}
+	if q.Search != "" {
+		kept := matched[:0]
+		for _, e := range matched {
+			if recordMatches(e.rec, q.Search) {
+				kept = append(kept, e)
+			}
+		}
+		matched = kept
 	}
 	sort.Slice(matched, func(i, j int) bool {
 		if q.Sort != "" {
@@ -343,7 +428,7 @@ func queryCollectionMemory(coll string, q Query, rel *relationSpec) Page {
 	for _, e := range matched[start:end] {
 		data = append(data, e.rec)
 	}
-	return makePage(data, total, q)
+	return projectPage(makePage(data, total, q), q.Fields)
 }
 
 func relationMatches(id string, rec map[string]any, rel *relationSpec) bool {

@@ -8,12 +8,44 @@ import (
 	"testing"
 )
 
+// sessionCookie logs in with the seeded demo account once; data
+// endpoints require it (401 otherwise).
+var sessionCookie *http.Cookie
+
+func login(t interface{ Helper() }) *http.Cookie {
+	if sessionCookie != nil {
+		return sessionCookie
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/auth/login",
+		strings.NewReader(`{"email":"admin@filamentphp.com","password":"demo.Filament@2021!"}`))
+	rec := httptest.NewRecorder()
+	Dispatch(rec, r)
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "demo_session" {
+			sessionCookie = c
+			return c
+		}
+	}
+	panic("login did not set demo_session: " + rec.Body.String())
+}
+
 func do(method, path, body string) *httptest.ResponseRecorder {
+	return doAs(method, path, body, true)
+}
+
+func doAnon(method, path, body string) *httptest.ResponseRecorder {
+	return doAs(method, path, body, false)
+}
+
+func doAs(method, path, body string, authed bool) *httptest.ResponseRecorder {
 	var r *http.Request
 	if body != "" {
 		r = httptest.NewRequest(method, path, strings.NewReader(body))
 	} else {
 		r = httptest.NewRequest(method, path, nil)
+	}
+	if authed {
+		r.AddCookie(login(nil))
 	}
 	rec := httptest.NewRecorder()
 	Dispatch(rec, r)
@@ -24,7 +56,7 @@ func TestDispatchHealthAndSession(t *testing.T) {
 	if rec := do(http.MethodGet, "/api/health", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ok":true`) {
 		t.Fatalf("health: %d %s", rec.Code, rec.Body)
 	}
-	if rec := do(http.MethodGet, "/api/auth/session", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"user":null`) {
+	if rec := doAnon(http.MethodGet, "/api/auth/session", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"user":null`) {
 		t.Fatalf("session: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -96,10 +128,9 @@ func TestCollectionPaginationFilterSortSearch(t *testing.T) {
 		len(body["data"].([]any)) != 10 {
 		t.Fatalf("pagination: %d %s", rec.Code, rec.Body)
 	}
-	// perPage caps at 100.
-	body = decode(t, do(http.MethodGet, "/api/collections/products?perPage=500", ""))
-	if body["perPage"] != float64(100) {
-		t.Fatalf("perPage cap: %v", body["perPage"])
+	// perPage above the cap is a 400, not silently capped.
+	if rec := do(http.MethodGet, "/api/collections/products?perPage=500", ""); rec.Code != 400 {
+		t.Fatalf("perPage=500: %d %s", rec.Code, rec.Body)
 	}
 	// Filter + sort desc.
 	body = decode(t, do(http.MethodGet,
@@ -208,14 +239,126 @@ func TestNotificationsAndSearchParams(t *testing.T) {
 	if len(body["data"].([]any)) != 3 {
 		t.Fatalf("limit: %v", body["data"])
 	}
-	body = decode(t, do(http.MethodGet, "/api/search?q=demo&limit=2", ""))
-	for coll, recs := range body["results"].(map[string]any) {
-		if len(recs.([]any)) > 2 {
+	body = decode(t, do(http.MethodGet, "/api/search?q=demo&limit=2&collections=brands,products", ""))
+	perColl := map[string]int{}
+	for _, hit := range body["data"].([]any) {
+		h := hit.(map[string]any)
+		perColl[h["collection"].(string)]++
+		if len(h) != 3 {
+			t.Fatalf("search hit is not a DTO: %v", h)
+		}
+	}
+	for coll, n := range perColl {
+		if n > 2 {
 			t.Fatalf("search limit exceeded for %s", coll)
 		}
 	}
 	body = decode(t, do(http.MethodGet, "/api/search", ""))
-	if len(body["results"].(map[string]any)) != 0 {
-		t.Fatalf("empty search returned results: %v", body["results"])
+	if len(body["data"].([]any)) != 0 {
+		t.Fatalf("empty search returned results: %v", body["data"])
+	}
+	if rec := do(http.MethodGet, "/api/search?q=x&collections=nope", ""); rec.Code != 400 {
+		t.Fatalf("search unknown collection: %d", rec.Code)
+	}
+}
+
+// Data endpoints are 401 without a session; health/auth stay public.
+func TestUnauthenticatedAPIIs401(t *testing.T) {
+	for _, path := range []string{
+		"/api/collections/tasks?perPage=10", "/api/collections/tasks/task_1",
+		"/api/collections/projects/options", "/api/counts", "/api/stats",
+		"/api/search?q=a", "/api/notifications",
+	} {
+		if rec := doAnon(http.MethodGet, path, ""); rec.Code != 401 {
+			t.Errorf("anon GET %s: %d, want 401", path, rec.Code)
+		}
+	}
+	if rec := doAnon(http.MethodPost, "/api/collections/brands", `{"id":"x"}`); rec.Code != 401 {
+		t.Errorf("anon POST: %d, want 401", rec.Code)
+	}
+	if rec := doAnon(http.MethodGet, "/api/health", ""); rec.Code != 200 {
+		t.Errorf("anon health: %d", rec.Code)
+	}
+}
+
+// The Tasks list contract: showing 10 requests exactly 10, relation
+// labels ride the row DTOs, projection keeps only list fields, and
+// pagination metadata is consistent. One request, no related
+// collection fetch, no N+1 (query count asserted in store tests).
+func TestTasksListDTOIncludeProjection(t *testing.T) {
+	reset(t)
+	rec := do(http.MethodGet,
+		"/api/collections/tasks?page=1&perPage=10&include=project,assignee&fields=title,status,priority,projectId,assignedTo", "")
+	if rec.Code != 200 {
+		t.Fatalf("tasks list: %d %s", rec.Code, rec.Body)
+	}
+	body := decode(t, rec)
+	rows := body["data"].([]any)
+	if len(rows) != 10 || body["total"] != float64(60) ||
+		body["page"] != float64(1) || body["perPage"] != float64(10) ||
+		body["totalPages"] != float64(6) {
+		t.Fatalf("pagination metadata: total=%v page=%v perPage=%v totalPages=%v rows=%d",
+			body["total"], body["page"], body["perPage"], body["totalPages"], len(rows))
+	}
+	for _, raw := range rows {
+		row := raw.(map[string]any)
+		// DTO: id + requested fields + 2 labels, nothing else.
+		if len(row) != 8 {
+			t.Fatalf("DTO not projected: %v", row)
+		}
+		if row["projectName"] == "" || row["projectName"] == nil {
+			t.Fatalf("missing projectName label: %v", row)
+		}
+	}
+	// Page 2 is a different 10, still exactly 10.
+	body2 := decode(t, do(http.MethodGet,
+		"/api/collections/tasks?page=2&perPage=10&include=project,assignee&fields=title", ""))
+	rows2 := body2["data"].([]any)
+	if len(rows2) != 10 || rows2[0].(map[string]any)["id"] == rows[0].(map[string]any)["id"] {
+		t.Fatalf("page2 rows=%d", len(rows2))
+	}
+	// Invalid params are 400: unknown include, unknown param,
+	// bad perPage, bad sort field, bad direction.
+	for _, path := range []string{
+		"/api/collections/tasks?include=nope",
+		"/api/collections/tasks?bogus=1",
+		"/api/collections/tasks?perPage=abc",
+		"/api/collections/tasks?perPage=101",
+		"/api/collections/tasks?sort=a-b",
+		"/api/collections/tasks?dir=sideways",
+		"/api/collections/tasks?fields=a-b",
+	} {
+		if rec := do(http.MethodGet, path, ""); rec.Code != 400 {
+			t.Errorf("GET %s: %d, want 400", path, rec.Code)
+		}
+	}
+}
+
+// Options endpoint: limit+query DTOs for async selects; counts
+// endpoint: collection counts + sidebar badges in one payload.
+func TestOptionsAndCountsEndpoints(t *testing.T) {
+	reset(t)
+	body := decode(t, do(http.MethodGet, "/api/collections/employees/options?limit=5", ""))
+	opts := body["data"].([]any)
+	if len(opts) != 5 || body["total"] != float64(40) {
+		t.Fatalf("options len=%d total=%v", len(opts), body["total"])
+	}
+	for _, raw := range opts {
+		opt := raw.(map[string]any)
+		if len(opt) != 2 || opt["value"] == "" || opt["label"] == "" {
+			t.Fatalf("option not a DTO: %v", opt)
+		}
+	}
+	if rec := do(http.MethodGet, "/api/collections/employees/options?limit=500", ""); rec.Code != 400 {
+		t.Fatalf("options limit=500: %d, want 400", rec.Code)
+	}
+	if rec := do(http.MethodGet, "/api/collections/nope/options", ""); rec.Code != 404 {
+		t.Fatalf("options unknown collection: %d", rec.Code)
+	}
+	body = decode(t, do(http.MethodGet, "/api/counts", ""))
+	data := body["data"].(map[string]any)
+	badges := body["badges"].(map[string]any)
+	if data["tasks"] != float64(60) || len(badges) != 6 {
+		t.Fatalf("counts data=%v badges=%v", data["tasks"], badges)
 	}
 }

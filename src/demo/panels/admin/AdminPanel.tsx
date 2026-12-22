@@ -45,11 +45,14 @@ export function AdminPanel({
   pathname,
   navigate,
   notice,
+  serverBadges,
 }: {
   ctx: DemoCtx;
   pathname: string;
   navigate: Navigate;
   notice: ReactNode;
+  /** Sidebar badge counts from GET /api/counts (null = offline). */
+  serverBadges?: Record<string, number> | null;
 }) {
   if (pathname === '/admin/login') {
     return <LoginRoute ctx={ctx} panel="admin" navigate={navigate} />;
@@ -60,7 +63,7 @@ export function AdminPanel({
     );
   }
 
-  const panel = adminPanelWithBadges(ctx);
+  const panel = adminPanelWithBadges(ctx, serverBadges);
   let content: ReactNode;
   if (pathname === '/admin' || pathname === '/admin/') {
     content = <WelcomeDashboard ctx={ctx} />;

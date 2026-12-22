@@ -40,6 +40,7 @@ import {
   defaultFor,
   optionsFor,
 } from './form-data';
+import { fetchOptions } from '../../lib/data-api';
 import { validateFields } from './validation';
 
 /**
@@ -152,6 +153,28 @@ export function FieldRenderer({ field, data, errors, ctx, operation, onChange, p
     error: errors[field.name],
   };
   const options = optionsFor(field, ctx, data, parent);
+  // Relation selects search server-side: the Select component
+  // debounces (searchDebounce) and calls this loader with the
+  // query; the options endpoint answers limit+query DTOs. The
+  // currently selected option(s) are prepended from the local
+  // store so the closed control always shows its label, and a
+  // failed fetch falls back to the local options.
+  const relationOptions = field.relation
+    ? async (query: string) => {
+        const fetched = await fetchOptions(
+          field.relation!.collection,
+          query,
+          field.relation!.labelField,
+        );
+        if (!fetched.length) return options;
+        const selected = (Array.isArray(value) ? value : [value])
+          .filter((v): v is string => typeof v === 'string' && v !== '')
+          .map((v) => options.find((o) => o.value === v))
+          .filter((o): o is NonNullable<typeof o> => Boolean(o));
+        const seen = new Set(selected.map((o) => o.value));
+        return [...selected, ...fetched.filter((o) => !seen.has(o.value))];
+      }
+    : undefined;
 
   switch (field.kind) {
     case 'hidden':
@@ -215,9 +238,10 @@ export function FieldRenderer({ field, data, errors, ctx, operation, onChange, p
               : ((value as string | null) ?? null)
           }
           onChange={(v) => set(v)}
-          options={options}
+          options={relationOptions ?? options}
           multiple={field.multiple || field.kind === 'multiselect'}
-          searchable={field.searchable}
+          searchable={field.searchable ?? Boolean(field.relation)}
+          searchDebounce={300}
           createOptionModalHeading={field.createOption?.heading}
           createOptionForm={
             field.createOption

@@ -93,6 +93,7 @@ model Product {
   images Json
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([brandId])
 }
 
 model Customer {
@@ -120,6 +121,8 @@ model Order {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   deletedAt DateTime?
+  @@index([status, createdAt])
+  @@index([customerId, status])
 }
 
 model OrderItem {
@@ -131,6 +134,8 @@ model OrderItem {
   sort Float
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([orderId])
+  @@index([productId])
 }
 
 model OrderAddress {
@@ -144,6 +149,7 @@ model OrderAddress {
   zip String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([addressableId])
 }
 
 model Payment {
@@ -156,6 +162,7 @@ model Payment {
   currency String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([orderId])
 }
 
 model Address {
@@ -207,6 +214,8 @@ model Post {
   image String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([authorId])
+  @@index([postCategoryId])
 }
 
 model Comment {
@@ -219,6 +228,8 @@ model Comment {
   isVisible Boolean
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([commentableType, commentableId])
+  @@index([customerId])
 }
 
 model Department {
@@ -233,6 +244,7 @@ model Department {
   isActive Boolean
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([parentId])
 }
 
 model Employee {
@@ -254,6 +266,7 @@ model Employee {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   deletedAt DateTime?
+  @@index([departmentId])
 }
 
 model LeaveRequest {
@@ -272,6 +285,8 @@ model LeaveRequest {
   reviewedAt String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([status])
+  @@index([employeeId, status])
 }
 
 model Project {
@@ -293,6 +308,8 @@ model Project {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   deletedAt DateTime?
+  @@index([departmentId, status])
+  @@index([status])
 }
 
 model Task {
@@ -311,6 +328,9 @@ model Task {
   sort Float
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([projectId, status])
+  @@index([assignedTo, status])
+  @@index([status])
 }
 
 model Timesheet {
@@ -327,6 +347,9 @@ model Timesheet {
   totalCost Float
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([employeeId])
+  @@index([projectId])
+  @@index([taskId])
 }
 
 model Expense {
@@ -346,6 +369,9 @@ model Expense {
   notes String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([status])
+  @@index([employeeId, status])
+  @@index([projectId])
 }
 
 model ExpenseLine {
@@ -358,6 +384,7 @@ model ExpenseLine {
   date String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([expenseId])
 }
 
 model DatabaseNotification {
@@ -370,6 +397,7 @@ model DatabaseNotification {
   readAt String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([userId, readAt])
 }
 
 model Record {
@@ -378,6 +406,7 @@ model Record {
   data Json
   @@id([collection, id])
   @@map("records")
+  @@index([collection])
 }
 
 model AppState {

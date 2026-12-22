@@ -218,6 +218,7 @@ function ResourceEditPageInner({
           <RelationManagersNode
             managers={def.relationManagers}
             parent={record}
+            parentCollection={def.collection}
             ctx={ctx}
           />
         ) : undefined

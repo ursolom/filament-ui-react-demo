@@ -23,10 +23,9 @@ func TestQueryCollectionPagination(t *testing.T) {
 	if len(past.Data) != 0 || past.Total != 36 {
 		t.Fatalf("past-end page=%+v", past)
 	}
-	// perPage is capped at 100 and defaults to 25.
-	capped, _, _ := QueryCollection("products", Query{PerPage: 500})
-	if capped.PerPage != 100 {
-		t.Fatalf("perPage cap=%d", capped.PerPage)
+	// perPage above 100 is invalid, not capped; default is 25.
+	if _, _, err := QueryCollection("products", Query{PerPage: 500}); err == nil {
+		t.Fatal("perPage=500 accepted, want invalid-query error")
 	}
 	def, _, _ := QueryCollection("products", Query{})
 	if def.PerPage != 25 || def.Page != 1 {
@@ -181,21 +180,21 @@ func TestBuildQuerySQL(t *testing.T) {
 		Page: 3, PerPage: 10, Search: "Wid%get", Sort: "price", Dir: "desc",
 		Filters: map[string]string{"status": "new", "brandId": "brand_5"},
 	}
-	countSQL, dataSQL, args := buildQuerySQL("products", q, nil)
+	countSQL, dataSQL, args := buildQuerySQL("products", q, nil, nil)
 	for _, want := range []string{
 		"collection = $1",
-		"data->>'brandId' = $2",
-		"data->>'status' = $3",
+		"r.data->>'brandId' = $2",
+		"r.data->>'status' = $3",
 		`data::text ILIKE $4 ESCAPE '\'`,
-		"ORDER BY (CASE WHEN jsonb_typeof(data->'price') = 'number'",
-		"(data->>'price') DESC NULLS LAST",
+		"ORDER BY (CASE WHEN jsonb_typeof(r.data->'price') = 'number'",
+		"(r.data->>'price') DESC NULLS LAST",
 		"LIMIT $5 OFFSET $6",
 	} {
 		if !strings.Contains(dataSQL, want) {
 			t.Errorf("dataSQL missing %q:\n%s", want, dataSQL)
 		}
 	}
-	if !strings.HasPrefix(countSQL, "SELECT COUNT(*) FROM records WHERE collection = $1") {
+	if !strings.HasPrefix(countSQL, "SELECT COUNT(*) FROM records r WHERE r.collection = $1") {
 		t.Errorf("countSQL=%s", countSQL)
 	}
 	// Values are bound, never interpolated; LIKE wildcards escaped.
@@ -211,10 +210,10 @@ func TestBuildQuerySQL(t *testing.T) {
 		fkField: "customerId", fkArrayField: "customerIds",
 		parentID: "customer_1", childIDs: []string{"order_1"},
 	}
-	_, dataSQL, args = buildQuerySQL("orders", Query{Page: 1, PerPage: 25}, rel)
+	_, dataSQL, args = buildQuerySQL("orders", Query{Page: 1, PerPage: 25}, rel, nil)
 	for _, want := range []string{
-		"data->>'customerId' = $2",
-		"data->'customerIds' @> to_jsonb($3::text)",
+		"r.data->>'customerId' = $2",
+		"r.data->'customerIds' @> to_jsonb($3::text)",
 		"id = ANY($4::text[])",
 	} {
 		if !strings.Contains(dataSQL, want) {
@@ -274,5 +273,97 @@ func TestNotificationsUnreadAndLimit(t *testing.T) {
 	}
 	if got := Notifications(false, 3); len(got) != 3 {
 		t.Fatalf("limited notifications=%d", len(got))
+	}
+}
+
+// Include labels: resolved server-side, batched (query count is
+// constant regardless of page size — no N+1), searchable and
+// sortable by label, DTO-projected with fields.
+func TestIncludeLabelsBatchedAndProjected(t *testing.T) {
+	Reset()
+	ResetQueryCount()
+	page, known, err := QueryCollection("tasks", Query{
+		Page: 1, PerPage: 10,
+		Include: []string{"project", "assignee"},
+		Fields:  []string{"title", "status", "projectId", "assignedTo"},
+	})
+	if err != nil || !known || len(page.Data) != 10 || page.Total != 60 {
+		t.Fatalf("known=%v err=%v rows=%d total=%d", known, err, len(page.Data), page.Total)
+	}
+	// 1 collection pass + 1 batched label pass for 10 rows.
+	if got := QueryCount(); got != 2 {
+		t.Fatalf("query count=%d, want 2 (no N+1)", got)
+	}
+	for _, raw := range page.Data {
+		row := raw.(map[string]any)
+		if len(row) != 7 { // id + 4 fields + projectName + assigneeName
+			t.Fatalf("DTO not projected: %v", row)
+		}
+		if row["projectName"] == "" {
+			t.Fatalf("missing projectName: %v", row)
+		}
+	}
+	// Same count at perPage=50: batching, not per-row lookups.
+	ResetQueryCount()
+	if _, _, err := QueryCollection("tasks", Query{
+		PerPage: 50, Include: []string{"project", "assignee"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := QueryCount(); got != 2 {
+		t.Fatalf("query count at perPage=50: %d, want 2", got)
+	}
+	// Unknown include is invalid.
+	if _, _, err := QueryCollection("tasks", Query{Include: []string{"nope"}}); err == nil {
+		t.Fatal("unknown include accepted")
+	}
+	// Sort by joined label.
+	sorted, _, err := QueryCollection("tasks", Query{
+		PerPage: 10, Include: []string{"project"}, Sort: "projectName", Dir: "asc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := ""
+	for _, raw := range sorted.Data {
+		name := raw.(map[string]any)["projectName"].(string)
+		if name < prev {
+			t.Fatalf("label sort broken: %q after %q", name, prev)
+		}
+		prev = name
+	}
+	// SQL shape: labels come from JOINs in the page query itself.
+	_, dataSQL, _ := buildQuerySQL("tasks",
+		Query{Page: 1, PerPage: 10, Sort: "projectName"},
+		nil, []BelongsTo{{"project", "projects", "projectId"}, {"assignee", "employees", "assignedTo"}})
+	for _, want := range []string{
+		"LEFT JOIN records j0", "LEFT JOIN records j1",
+		"jsonb_build_object('projectName'", "'assigneeName'",
+		"ORDER BY COALESCE(j0.data->>'name', '') ASC",
+	} {
+		if !strings.Contains(dataSQL, want) {
+			t.Errorf("dataSQL missing %q:\n%s", want, dataSQL)
+		}
+	}
+}
+
+func TestOptionsAndBadgeCounts(t *testing.T) {
+	Reset()
+	opts, total, known, err := Options("employees", "", 5, "")
+	if err != nil || !known || len(opts) != 5 || total != 40 {
+		t.Fatalf("opts=%d total=%d known=%v err=%v", len(opts), total, known, err)
+	}
+	// Query narrows by label substring.
+	one, total, _, _ := Options("projects", opts[0].Label[:1], 50, "")
+	_ = one
+	if total < 1 {
+		t.Fatal("options query matched nothing")
+	}
+	if _, _, known, _ := Options("nope", "", 5, ""); known {
+		t.Fatal("unknown collection options reported known")
+	}
+	badges := BadgeCounts()
+	if len(badges) != 6 {
+		t.Fatalf("badges=%v", badges)
 	}
 }

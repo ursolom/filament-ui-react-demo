@@ -191,6 +191,7 @@ export const OrderResource: ResourceDef = {
         ctx.all('orders').filter((order) => order.status === option.value)
           .length,
       filter: (record: DemoRecord) => record.status === option.value,
+      serverFilter: { status: option.value },
     })),
   ],
   // OrderStats: 3 stats with 12-point monthly sparklines, from the

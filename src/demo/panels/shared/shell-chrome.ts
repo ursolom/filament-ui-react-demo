@@ -26,6 +26,14 @@ import {
 } from '../../types';
 import { ALL_RESOURCES } from '../admin/resources';
 
+/**
+ * Global search groups. Network-wise this fetches nothing: the
+ * package shell only accepts static groups and filters client-side,
+ * so results come from the local store scoped to the 5 searchable
+ * resources. The scoped DTO endpoint (GET /api/search?collections=)
+ * and fetchSearch() in lib/data-api are ready for an async
+ * onSearch hook in the package (listed as a package gap).
+ */
 export function searchGroups(ctx: DemoCtx): GlobalSearchGroupDef[] {
   return ALL_RESOURCES.filter((def) => def.globalSearch).map((def) => ({
     label: def.label,
@@ -45,8 +53,22 @@ export function searchGroups(ctx: DemoCtx): GlobalSearchGroupDef[] {
   }));
 }
 
-export function adminPanelWithBadges(ctx: DemoCtx): PanelLayoutConfig {
-  const badges = navBadges(ctx.state);
+export function adminPanelWithBadges(
+  ctx: DemoCtx,
+  serverBadges?: Record<string, number> | null,
+): PanelLayoutConfig {
+  // Sidebar badges come from GET /api/counts (server predicates);
+  // the local store computation is only the offline fallback.
+  const badges = serverBadges
+    ? {
+        products: serverBadges.products ?? 0,
+        orders: serverBadges.orders ?? 0,
+        leaveRequests: serverBadges.leaveRequests ?? 0,
+        expenses: serverBadges.expenses ?? 0,
+        projects: serverBadges.projects ?? 0,
+        tasks: serverBadges.tasks ?? 0,
+      }
+    : navBadges(ctx.state);
   const badgeById: Record<string, number> = {
     products: badges.products,
     orders: badges.orders,

@@ -15,11 +15,12 @@
  * tenants. Seed/reset is exposed in the user menu.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Navigate } from 'filament-ui-react/layout';
 import { usePersistenceStatus, useStore } from 'filament-ui-react/state/react';
 import { ensureDemoUser, type AuthUser } from './auth/LoginRoute';
 import { useDemoCtx } from './hooks/useDemoCtx';
+import { fetchCounts } from './lib/data-api';
 import { loadRouteData } from './lib/route-data';
 import { AdminPanel } from './panels/admin/AdminPanel';
 import { AppPanel } from './panels/app/AppPanel';
@@ -89,15 +90,31 @@ export function DemoApp({
     }
   }, [sessionUserId]);
 
-  // Route-scoped data loading: fetch only the collections this
-  // screen needs (dashboards: stats + notifications; resources:
-  // their collection + lookups; record pages: the record + its
-  // relations). The client caches with a TTL, so revisits within
-  // the TTL do not refetch. Failures are silent — local seed /
+  // Route-scoped data loading: dashboards stats only, list pages
+  // fetch their own single page (useServerList), record pages the
+  // single record, chrome counts + notifications. No route fetches
+  // a whole collection. Failures are silent — local seed /
   // localStorage data stays on screen.
   useEffect(() => {
     loadRouteData(pathname, store).catch(() => undefined);
   }, [pathname, store]);
+
+  // Sidebar badges from the counts endpoint (one small payload per
+  // navigation; local predicates are the offline fallback).
+  const [serverBadges, setServerBadges] = useState<Record<
+    string,
+    number
+  > | null>(null);
+  useEffect(() => {
+    if (pathname.endsWith('/login')) return;
+    let cancelled = false;
+    fetchCounts().then((counts) => {
+      if (!cancelled && counts) setServerBadges(counts.badges);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname]);
 
   useEffect(() => {
     const onPageHide = () => store.flush();
@@ -122,6 +139,12 @@ export function DemoApp({
     );
   }
   return (
-    <AdminPanel ctx={ctx} pathname={pathname} navigate={navigate} notice={notice} />
+    <AdminPanel
+      ctx={ctx}
+      pathname={pathname}
+      navigate={navigate}
+      notice={notice}
+      serverBadges={serverBadges}
+    />
   );
 }

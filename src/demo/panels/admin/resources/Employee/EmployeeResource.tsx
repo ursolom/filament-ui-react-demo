@@ -291,12 +291,14 @@ export const EmployeeResource: ResourceDef = {
       label: 'Active',
       badge: (ctx) => ctx.all('employees').filter((e) => e.isActive).length,
       filter: (record) => Boolean(record.isActive),
+      serverFilter: { isActive: 'true' },
     },
     {
       id: 'inactive',
       label: 'Inactive',
       badge: (ctx) => ctx.all('employees').filter((e) => !e.isActive).length,
       filter: (record) => !record.isActive,
+      serverFilter: { isActive: 'false' },
     },
   ],
   // EmployeeStats (§6), bound to the filtered query.

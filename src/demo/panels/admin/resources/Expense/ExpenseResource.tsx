@@ -384,6 +384,7 @@ export const ExpenseResource: ResourceDef = {
       badge: (ctx: DemoCtx) =>
         ctx.all('expenses').filter((r) => r.status === status.value).length,
       filter: (record: DemoRecord) => record.status === status.value,
+      serverFilter: { status: status.value },
     })),
   ],
   // ExpenseStats (§6), bound to the filtered query.

@@ -29,6 +29,15 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seg := segments(r.URL.Path)
+	// Authz: every data endpoint requires a valid demo_session
+	// cookie. Only health and the auth endpoints themselves are
+	// public; an unauthenticated API call is a 401, never data.
+	if !isPublic(seg) {
+		if _, ok := auth.SessionUserID(r); !ok {
+			httpx.JSON(w, 401, map[string]string{"error": "unauthorized"})
+			return
+		}
+	}
 	switch {
 	case match(seg, "health"):
 		only(w, r, http.MethodGet, health)
@@ -52,6 +61,10 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 		default:
 			methodNotAllowed(w)
 		}
+	case len(seg) == 3 && seg[0] == "collections" && seg[2] == "options":
+		only(w, r, http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+			collectionOptions(w, r, seg[1])
+		})
 	case len(seg) == 3 && seg[0] == "collections":
 		switch r.Method {
 		case http.MethodGet:
@@ -69,6 +82,8 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 		only(w, r, http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 			collectionRelation(w, r, seg[1], seg[2], seg[4])
 		})
+	case match(seg, "counts"):
+		only(w, r, http.MethodGet, counts)
 	case match(seg, "stats"):
 		only(w, r, http.MethodGet, stats)
 	case len(seg) == 2 && seg[0] == "stats":
@@ -123,6 +138,12 @@ func match(seg []string, want ...string) bool {
 	return true
 }
 
+// isPublic reports whether a route needs no session: health probe
+// and the auth endpoints (login/register/logout/session).
+func isPublic(seg []string) bool {
+	return match(seg, "health") || (len(seg) == 2 && seg[0] == "auth")
+}
+
 func only(w http.ResponseWriter, r *http.Request, method string, h http.HandlerFunc) {
 	if r.Method != method {
 		methodNotAllowed(w)
@@ -144,7 +165,9 @@ func stateGone(w http.ResponseWriter) {
 		"error":   "gone",
 		"message": "GET/PUT /api/state was removed; use the per-resource endpoints",
 		"use": []string{
-			"GET /api/collections/{name}?page&perPage&search&sort&dir&filter[field]=value",
+			"GET /api/collections/{name}?page&perPage&search&sort&dir&filter[field]=value&include=relation&fields=a,b",
+			"GET /api/collections/{name}/options?q&limit",
+			"GET /api/counts",
 			"GET /api/collections/{name}/{id}",
 			"POST /api/collections/{name}",
 			"PATCH /api/collections/{name}/{id}",
@@ -164,8 +187,11 @@ func stateReset(w http.ResponseWriter, r *http.Request) {
 
 // parseQuery reads the listing parameters shared by collection and
 // relation endpoints: page, perPage (max 100), search (q accepted
-// as an alias), sort, dir, and filter[field]=value pairs. Invalid
-// values are a 400, never silently ignored.
+// as an alias), sort, dir, filter[field]=value pairs, include
+// (comma-separated belongsTo relation names) and fields
+// (comma-separated DTO projection). Anything invalid — unknown
+// parameter, non-integer page/perPage, perPage over the cap — is a
+// 400, never silently ignored or capped.
 func parseQuery(w http.ResponseWriter, r *http.Request) (store.Query, bool) {
 	params := r.URL.Query()
 	q := store.Query{
@@ -176,6 +202,20 @@ func parseQuery(w http.ResponseWriter, r *http.Request) (store.Query, bool) {
 	}
 	if q.Search == "" {
 		q.Search = params.Get("q")
+	}
+	allowed := map[string]bool{
+		"page": true, "perPage": true, "search": true, "q": true,
+		"sort": true, "dir": true, "include": true, "fields": true,
+	}
+	for key, values := range params {
+		switch {
+		case strings.HasPrefix(key, "filter[") && strings.HasSuffix(key, "]") && len(values) > 0:
+			q.Filters[key[len("filter["):len(key)-1]] = values[0]
+		case allowed[key]:
+		default:
+			httpx.JSON(w, 400, map[string]string{"error": "unknown query parameter " + key})
+			return q, false
+		}
 	}
 	for _, name := range []string{"page", "perPage"} {
 		if raw := params.Get(name); raw != "" {
@@ -191,12 +231,41 @@ func parseQuery(w http.ResponseWriter, r *http.Request) (store.Query, bool) {
 			}
 		}
 	}
-	for key, values := range params {
-		if strings.HasPrefix(key, "filter[") && strings.HasSuffix(key, "]") && len(values) > 0 {
-			q.Filters[key[len("filter["):len(key)-1]] = values[0]
+	q.Include = splitList(params.Get("include"))
+	q.Fields = splitList(params.Get("fields"))
+	return q, true
+}
+
+// splitList parses a comma-separated query value ("" -> nil).
+func splitList(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
 		}
 	}
-	return q, true
+	return out
+}
+
+// parseLimit validates a limit parameter: absent -> def, present
+// must be an integer in [1, max] or the request is a 400.
+func parseLimit(w http.ResponseWriter, r *http.Request, def, max int) (int, bool) {
+	raw := r.URL.Query().Get("limit")
+	if raw == "" {
+		return def, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > max {
+		httpx.JSON(w, 400, map[string]string{
+			"error": fmt.Sprintf("limit must be an integer between 1 and %d", max),
+		})
+		return 0, false
+	}
+	return n, true
 }
 
 // writePage renders a store.Page or the error it came with:
@@ -250,12 +319,59 @@ func collectionCreate(w http.ResponseWriter, r *http.Request, collection string)
 }
 
 func collectionGet(w http.ResponseWriter, r *http.Request, collection, id string) {
-	rec, ok := store.Get(collection, id)
-	if !ok {
+	params := r.URL.Query()
+	for key := range params {
+		if key != "include" && key != "fields" {
+			httpx.JSON(w, 400, map[string]string{"error": "unknown query parameter " + key})
+			return
+		}
+	}
+	rec, ok, err := store.GetDTO(collection, id,
+		splitList(params.Get("include")), splitList(params.Get("fields")))
+	switch {
+	case errors.Is(err, store.ErrInvalidQuery):
+		httpx.JSON(w, 400, map[string]string{"error": err.Error()})
+	case !ok:
 		httpx.JSON(w, 404, map[string]string{"error": "not found"})
+	default:
+		httpx.JSON(w, 200, rec)
+	}
+}
+
+// collectionOptions is the async select-search endpoint:
+// GET /api/collections/{name}/options?q=&limit=&labelField=
+// returns at most limit {value,label} DTOs plus the match total.
+func collectionOptions(w http.ResponseWriter, r *http.Request, collection string) {
+	limit, ok := parseLimit(w, r, 20, 50)
+	if !ok {
 		return
 	}
-	httpx.JSON(w, 200, rec)
+	params := r.URL.Query()
+	for key := range params {
+		if key != "q" && key != "limit" && key != "labelField" {
+			httpx.JSON(w, 400, map[string]string{"error": "unknown query parameter " + key})
+			return
+		}
+	}
+	opts, total, known, err := store.Options(collection, params.Get("q"), limit, params.Get("labelField"))
+	switch {
+	case errors.Is(err, store.ErrInvalidQuery):
+		httpx.JSON(w, 400, map[string]string{"error": err.Error()})
+	case !known:
+		httpx.JSON(w, 404, map[string]string{"error": "unknown collection"})
+	default:
+		httpx.JSON(w, 200, map[string]any{"data": opts, "total": total, "limit": limit})
+	}
+}
+
+// counts is the chrome/dashboard counts endpoint: collection
+// counts plus the six sidebar badge predicates, one small payload
+// instead of the collections behind them.
+func counts(w http.ResponseWriter, r *http.Request) {
+	httpx.JSON(w, 200, map[string]any{
+		"data":   store.Stats(),
+		"badges": store.BadgeCounts(),
+	})
 }
 
 // collectionPatch merges the body into the record (partial update);
@@ -329,19 +445,30 @@ func statsGroup(w http.ResponseWriter, r *http.Request, collection string) {
 	}
 }
 
-// search is global lookup, scoped per collection: at most limit
-// records (default 10, max 50) from each collection that matches.
+// search is global lookup, scoped to the named collections
+// (?collections=products,orders; default all): at most limit
+// {collection,id,label} DTOs per collection, never whole records.
 func search(w http.ResponseWriter, r *http.Request) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	httpx.JSON(w, 200, map[string]any{
-		"results": store.Search(r.URL.Query().Get("q"), limit),
-	})
+	limit, ok := parseLimit(w, r, 10, 50)
+	if !ok {
+		return
+	}
+	hits, err := store.SearchScoped(
+		r.URL.Query().Get("q"), limit, splitList(r.URL.Query().Get("collections")))
+	if errors.Is(err, store.ErrInvalidQuery) {
+		httpx.JSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	httpx.JSON(w, 200, map[string]any{"data": hits})
 }
 
 func notifications(w http.ResponseWriter, r *http.Request) {
 	params := r.URL.Query()
 	unread := params.Get("unread") == "1" || params.Get("unread") == "true"
-	limit, _ := strconv.Atoi(params.Get("limit"))
+	limit, ok := parseLimit(w, r, 50, 100)
+	if !ok {
+		return
+	}
 	httpx.JSON(w, 200, map[string]any{"data": store.Notifications(unread, limit)})
 }
 

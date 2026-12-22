@@ -332,6 +332,7 @@ export const LeaveRequestResource: ResourceDef = {
       badge: (ctx: DemoCtx) =>
         ctx.all('leaveRequests').filter((r) => r.status === status.value).length,
       filter: (record: DemoRecord) => record.status === status.value,
+      serverFilter: { status: status.value },
     })),
   ],
   recordActions: [
