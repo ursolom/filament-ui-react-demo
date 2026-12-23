@@ -11,13 +11,14 @@
  * while a route chunk loads; only the content area suspends.
  */
 
-import { type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { AppShell, type Navigate } from 'filament-ui-react/layout';
 import { LazyRoute, lazyNamed } from '../../components/lazy-route';
 import { MissingRecordRedirect } from '../../components/MissingRecordRedirect';
 import { NotFoundPage } from '../../components/NotFoundPage';
 import { type DemoCtx } from '../../types';
 import { adminPanelWithBadges, chromeData } from '../shared/shell-chrome';
+import { loadResourceEntry } from './resources/index';
 import { matchAdminResource } from './resources/meta';
 import { ResourceRoute } from './resources/ResourceRoute';
 
@@ -47,6 +48,41 @@ const HrDashboard = lazyNamed<{ ctx: DemoCtx }>(
   'HrDashboard',
 );
 
+/**
+ * Prefetch a route chunk on navigation intent (hover/focus of a
+ * shell link) so the click that follows renders the page — static
+ * chrome first, data skeleton inside it — instead of suspending
+ * the whole content area on a chunk download. Each target is
+ * fetched at most once; failures are silent because the real
+ * navigation retries through LazyRoute's error boundary.
+ */
+const prefetchedRoutes = new Set<string>();
+
+function prefetchAdminRoute(path: string): void {
+  if (prefetchedRoutes.has(path)) return;
+  prefetchedRoutes.add(path);
+  const load =
+    path === '/admin' || path === '/admin/'
+      ? () => import('./pages/Welcome')
+      : path === '/admin/shop'
+        ? () => import('./pages/ShopDashboard')
+        : path === '/admin/hr'
+          ? () => import('./pages/HrDashboard')
+          : path === '/admin/profile'
+            ? () => import('../../auth/EditProfileRoute')
+            : null;
+  if (load) {
+    load().catch(() => prefetchedRoutes.delete(path));
+    return;
+  }
+  const match = matchAdminResource(path);
+  if (match) {
+    loadResourceEntry(match.meta.slug).catch(() =>
+      prefetchedRoutes.delete(path),
+    );
+  }
+}
+
 export function AdminPanel({
   ctx,
   pathname,
@@ -61,6 +97,21 @@ export function AdminPanel({
   /** Sidebar badge counts from GET /api/counts (null = offline). */
   serverBadges?: Record<string, number> | null;
 }) {
+  // Warm route chunks on hover/focus intent (see prefetchAdminRoute).
+  useEffect(() => {
+    const onIntent = (event: Event) => {
+      const anchor = (event.target as Element | null)?.closest?.('a[href]');
+      const href = anchor?.getAttribute('href');
+      if (href?.startsWith('/admin')) prefetchAdminRoute(href);
+    };
+    document.addEventListener('pointerover', onIntent);
+    document.addEventListener('focusin', onIntent);
+    return () => {
+      document.removeEventListener('pointerover', onIntent);
+      document.removeEventListener('focusin', onIntent);
+    };
+  }, []);
+
   if (pathname === '/admin/login') {
     return (
       <LazyRoute resetKey={pathname}>

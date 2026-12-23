@@ -67,6 +67,11 @@ Adding an endpoint adds a `Dispatch` case, never another function.
 | `GET /api/stats/{name}?groupBy=field[&sum=field]` | Group counts (and sums) |
 | `GET /api/search?q=&limit=` | Global search, ≤ `limit` (default 10, max 50) per collection |
 | `GET /api/notifications?unread=1&limit=` | Newest first; `POST /api/notifications/{id}/read` marks read |
+| `POST /api/uploads` | Open a resumable upload session → 201 (below) |
+| `PUT`/`POST /api/uploads/{id}/chunks/{index}` | Send one chunk (raw body; `?index=&offset=` form too) |
+| `GET /api/uploads/{id}` | Upload status: received bytes, received/missing chunks |
+| `POST /api/uploads/{id}/complete` | Assemble + verify size/SHA-256 → storage key |
+| `DELETE /api/uploads/{id}` | Abort an unfinished upload |
 | `POST /api/state/reset` | Reseed → `{ok:true}` |
 | `POST /api/auth/login` · `register` · `logout`, `GET /api/auth/session` | Auth (unchanged) |
 
@@ -120,6 +125,50 @@ original demo data — counts unchanged) and `team_2` (Globex,
 seeded records). Legacy records/users without an organization
 belong to `team_1`. A newly registered account gets a fresh
 organization of its own instead of joining the demo tenant.
+
+## Resumable uploads
+
+`POST /api/uploads` opens a session declaring
+`{filename, size, mimeType, chunkSize?, checksum?}` (`mime`/
+`contentType` accepted as aliases; `chunkSize` defaults to 1 MiB,
+64 KiB–4 MiB; `checksum` is the optional SHA-256 hex of the whole
+file) and returns `201 {uploadId, key, chunkCount, expiresAt, …}`.
+Chunks are raw bodies at `PUT|POST /api/uploads/{id}/chunks/{index}`
+(or `…/chunks?index=&offset=`), in any order, exactly `chunkSize`
+bytes except the last; a declared offset (`?offset=`,
+`X-Upload-Offset`, or `Content-Range`) must agree with the index,
+and re-sending an index overwrites it. `GET /api/uploads/{id}` is
+the resume point after an interruption — `receivedBytes` plus the
+exact `receivedChunks`/`missingChunks`. `POST …/complete`
+(optional `{checksum}`) assembles the file, verifies size and
+SHA-256, and returns the snapshot with its storage `key`
+(`uploads/<uploadId>/<filename>`); missing chunks and checksum
+mismatches are **422** and leave the session open so the bad/missing
+chunk can be (re)sent. `DELETE /api/uploads/{id}` aborts an
+unfinished session (a completed one is 409). Errors are the usual
+`{"error": "…"}`: 400 validation, 401 unauthenticated, 404 unknown
+or another organization's upload (indistinguishable), 409 conflict,
+410 expired, 413 over the size cap, 415 MIME type not allowlisted,
+422 incomplete/checksum, 429 rate/quota caps.
+
+Sessions belong to the caller's organization and are stored on
+local disk (`UPLOAD_DIR`, default under the OS temp dir) with their
+state persisted per chunk, so an upload resumes across a process
+restart wherever the directory survives; on serverless hosts that
+is the instance temp dir, so resume covers client interruptions,
+not instance replacement. Filenames with path separators are
+rejected and the stored name is a sanitized basename under a
+server-generated id — the client name is never a path. Caps:
+100 MiB per file (`UPLOAD_MAX_BYTES`), 4096 chunks, 10 active
+sessions and 256 MiB reserved per organization, 120 session
+starts/hour/organization. The MIME allowlist covers common
+image/document/audio/video types (`UPLOAD_ALLOWED_MIME` overrides,
+comma-separated, `type/*` allowed); scriptable types
+(`text/html`, `image/svg+xml`, JavaScript) are always refused.
+Unfinished sessions expire after `UPLOAD_TTL` (default 24h) and
+completed files are retained one TTL; expiry is swept lazily on
+init, periodically in long-lived processes, and an expired session
+answers its owner 410 once, then 404.
 
 ## Real-Postgres integration test
 

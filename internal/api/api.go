@@ -27,12 +27,21 @@ import (
 )
 
 type orgContextKey struct{}
+type userContextKey struct{}
 
 // organizationID is the caller's tenant, set by Dispatch from the
 // authenticated user record. Every store call is scoped to it.
 func organizationID(r *http.Request) string {
 	org, _ := r.Context().Value(orgContextKey{}).(string)
 	return org
+}
+
+// userID is the authenticated caller's id, set by Dispatch
+// alongside the organization (upload sessions record their
+// creator; scoping itself is by organization).
+func userID(r *http.Request) string {
+	id, _ := r.Context().Value(userContextKey{}).(string)
+	return id
 }
 
 // authBodyLimit caps login/register bodies: credentials are small,
@@ -79,7 +88,9 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 			httpx.JSON(w, 401, map[string]string{"error": "unauthorized"})
 			return
 		}
-		r = r.WithContext(context.WithValue(r.Context(), orgContextKey{}, user.OrganizationID))
+		ctx := context.WithValue(r.Context(), orgContextKey{}, user.OrganizationID)
+		ctx = context.WithValue(ctx, userContextKey{}, user.ID)
+		r = r.WithContext(ctx)
 	}
 	switch {
 	case match(seg, "health"):
@@ -144,6 +155,34 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 	case len(seg) == 3 && seg[0] == "notifications" && seg[2] == "read":
 		only(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 			notificationRead(w, r, seg[1])
+		})
+	case match(seg, "uploads"), match(seg, "uploads", "init"):
+		only(w, r, http.MethodPost, uploadInit)
+	case len(seg) == 2 && seg[0] == "uploads":
+		switch r.Method {
+		case http.MethodGet:
+			uploadStatus(w, r, seg[1])
+		case http.MethodDelete:
+			uploadAbort(w, r, seg[1])
+		default:
+			methodNotAllowed(w)
+		}
+	case len(seg) == 3 && seg[0] == "uploads" && seg[2] == "chunks":
+		// Index/offset form: PUT|POST /uploads/{id}/chunks?index=&offset=
+		if r.Method == http.MethodPut || r.Method == http.MethodPost {
+			uploadChunk(w, r, seg[1], "")
+		} else {
+			methodNotAllowed(w)
+		}
+	case len(seg) == 4 && seg[0] == "uploads" && seg[2] == "chunks":
+		if r.Method == http.MethodPut || r.Method == http.MethodPost {
+			uploadChunk(w, r, seg[1], seg[3])
+		} else {
+			methodNotAllowed(w)
+		}
+	case len(seg) == 3 && seg[0] == "uploads" && seg[2] == "complete":
+		only(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
+			uploadComplete(w, r, seg[1])
 		})
 	case match(seg, "auth", "login"):
 		only(w, r, http.MethodPost, authLogin)
@@ -228,6 +267,11 @@ func stateGone(w http.ResponseWriter) {
 			"GET /api/collections/{name}/{id}/relations/{relation}",
 			"GET /api/stats",
 			"GET /api/stats/{name}?groupBy=field&sum=field",
+			"POST /api/uploads",
+			"PUT /api/uploads/{id}/chunks/{index}",
+			"GET /api/uploads/{id}",
+			"POST /api/uploads/{id}/complete",
+			"DELETE /api/uploads/{id}",
 		},
 	})
 }

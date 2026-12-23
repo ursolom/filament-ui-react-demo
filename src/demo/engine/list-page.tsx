@@ -530,8 +530,13 @@ function ResourceListPageInner({
   const headerStatDefs =
     serverStats ??
     (def.headerStats ? def.headerStats(filteredForStats, ctx) : undefined);
+  // fi-grid-ctn: the stats inner grid resolves its columns via
+  // container queries, so it needs a container ancestor or the
+  // cards stack full-width (same fix as .fi-demo-widget-full).
   const headerWidgets = headerStatDefs ? (
-    <StatsOverviewWidget stats={headerStatDefs} />
+    <div className="fi-grid-ctn">
+      <StatsOverviewWidget stats={headerStatDefs} />
+    </div>
   ) : undefined;
 
   if (def.archetype === 'manage') {
