@@ -147,46 +147,6 @@
   color: var(--primary-400, currentColor);
 }
 
-/* Sidebar footer: version line + npm/Docs/GitHub links. */
-.fi-demo-brand-footer {
-  padding: 0.75rem 1rem 0.25rem;
-  border-block-start: 1px solid
-    color-mix(in oklch, var(--gray-950, #09090b) 6%, transparent);
-  font-size: 0.8125rem;
-}
-.dark .fi-demo-brand-footer {
-  border-block-start-color: color-mix(in oklch, white 8%, transparent);
-}
-.fi-demo-brand-footer-version {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-weight: 600;
-}
-.fi-demo-brand-footer-num {
-  font-weight: 400;
-  opacity: 0.65;
-  font-variant-numeric: tabular-nums;
-}
-.fi-demo-brand-footer-links {
-  display: flex;
-  gap: 1rem;
-  margin-block-start: 0.375rem;
-  padding-inline-start: 1.5rem;
-}
-.fi-demo-brand-footer-links a {
-  color: inherit;
-  opacity: 0.75;
-  text-decoration: none;
-}
-.fi-demo-brand-footer-links a:hover {
-  opacity: 1;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-.fi-layout-shell[data-sidebar-collapsed] .fi-demo-brand-footer {
-  display: none;
-}
 
 .fi-demo-page-heading {
   font-size: 1.5rem;

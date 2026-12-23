@@ -16,7 +16,6 @@ import { AppShell, type Navigate } from 'filament-ui-react/layout';
 import { LazyRoute, lazyNamed } from '../../components/lazy-route';
 import { MissingRecordRedirect } from '../../components/MissingRecordRedirect';
 import { NotFoundPage } from '../../components/NotFoundPage';
-import { BrandFooterLinks } from '../../branding';
 import { type DemoCtx } from '../../types';
 import { adminPanelWithBadges, chromeData } from '../shared/shell-chrome';
 import { loadResourceEntry } from './resources/index';
@@ -252,7 +251,6 @@ export function AdminPanel({
       pathname={pathname}
       onNavigate={navigate}
       chrome={chromeData(ctx, panel, navigate)}
-      slots={{ sidebarEnd: <BrandFooterLinks /> }}
     >
       {notice}
       <LazyRoute resetKey={pathname}>{content}</LazyRoute>

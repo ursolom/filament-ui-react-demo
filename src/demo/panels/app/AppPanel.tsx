@@ -18,7 +18,7 @@ import { LazyRoute, lazyNamed } from '../../components/lazy-route';
 import { sessionUser } from 'filament-ui-react/state';
 import { NotFoundPage } from '../../components/NotFoundPage';
 import { isTeamVisible, sessionOrganizationId } from '../../lib/tenant-scope';
-import { BRAND_NAME, BrandFooterLinks } from '../../branding';
+import { BRAND_NAME } from '../../branding';
 import { type DemoCtx } from '../../types';
 import { chromeData } from '../shared/shell-chrome';
 
@@ -169,7 +169,6 @@ export function AppPanel({
       pathname={pathname}
       onNavigate={navigate}
       chrome={chromeData(ctx, panel, navigate)}
-      slots={{ sidebarEnd: <BrandFooterLinks /> }}
     >
       {notice}
       <LazyRoute resetKey={pathname}>
