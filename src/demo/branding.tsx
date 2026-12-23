@@ -2,7 +2,7 @@
  * filament-ui-react branding for the demo (0.1.0 release).
  *
  * Single source for the product name, version and outbound links
- * shown in the sidebar footer, the Welcome info widget, auth
+ * shown in the Welcome info widget, auth
  * screens and document metadata — the demo no longer points at
  * filamentphp.com / the PHP package version.
  */
@@ -47,30 +47,5 @@ export function BrandLogo({ size = 28 }: { size?: number }) {
       <BrandMark size={size} />
       <span>{BRAND_NAME}</span>
     </span>
-  );
-}
-
-/**
- * Sidebar footer block (AppShell `sidebarEnd` slot): product +
- * version line over the npm / Docs / GitHub links. Hidden in the
- * collapsed rail via demo.css — there is no room for text there.
- */
-export function BrandFooterLinks() {
-  return (
-    <div className="fi-demo-brand-footer">
-      <div className="fi-demo-brand-footer-version">
-        <BrandMark size={16} />
-        <span>
-          {BRAND_NAME} <span className="fi-demo-brand-footer-num">{BRAND_VERSION}</span>
-        </span>
-      </div>
-      <nav aria-label={`${BRAND_NAME} links`} className="fi-demo-brand-footer-links">
-        {BRAND_LINKS.map((link) => (
-          <a key={link.href} href={link.href} target="_blank" rel="noopener noreferrer">
-            {link.label}
-          </a>
-        ))}
-      </nav>
-    </div>
   );
 }

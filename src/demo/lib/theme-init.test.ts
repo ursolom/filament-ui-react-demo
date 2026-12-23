@@ -9,19 +9,19 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import {
-  THEME_INIT_SCRIPT,
   THEME_MODE_STORAGE_KEY,
+  themeInitScript,
 } from 'filament-ui-react/tokens';
 
 describe('demo theme init', () => {
   test('installed package script reads the shared storage key', () => {
     assert.equal(THEME_MODE_STORAGE_KEY, 'filament:theme:mode');
-    assert.match(THEME_INIT_SCRIPT, /filament:theme:mode/);
-    // Stored dark wins; light only when nothing valid is stored.
-    assert.match(THEME_INIT_SCRIPT, /m!=='light'&&m!=='dark'&&m!=='system'/);
-    assert.match(THEME_INIT_SCRIPT, /m='light'/);
+    assert.match(themeInitScript('system'), /filament:theme:mode/);
+    // Stored choice wins; system when nothing valid is stored.
+    assert.match(themeInitScript('system'), /m!=='light'&&m!=='dark'&&m!=='system'/);
+    assert.match(themeInitScript('system'), /m='system'/);
     // Read-only init: it must never write the default back.
-    assert.doesNotMatch(THEME_INIT_SCRIPT, /setItem/);
+    assert.doesNotMatch(themeInitScript('system'), /setItem/);
   });
 
   test('root layout inlines it in <head> before <body>', () => {

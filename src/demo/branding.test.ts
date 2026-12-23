@@ -28,7 +28,7 @@ describe('filament-ui-react branding', () => {
     );
   });
 
-  test('welcome widget and sidebar footer use them, old links gone', () => {
+  test('welcome widget uses them, sidebar has none, old links gone', () => {
     const welcome = read('src/demo/panels/admin/pages/Welcome.tsx');
     assert.match(welcome, /version=\{BRAND_VERSION\}/);
     assert.doesNotMatch(welcome, /5\.12\.3|filamentphp/);
@@ -36,7 +36,7 @@ describe('filament-ui-react branding', () => {
       'src/demo/panels/admin/AdminPanel.tsx',
       'src/demo/panels/app/AppPanel.tsx',
     ]) {
-      assert.match(read(panel), /sidebarEnd: <BrandFooterLinks \/>/);
+      assert.doesNotMatch(read(panel), /BrandFooterLinks|sidebarEnd/);
     }
     assert.match(read('app/layout.tsx'), /title: 'filament-ui-react Demo'/);
   });
