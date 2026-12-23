@@ -7,7 +7,7 @@ import { RouteFallback } from '../demo/components/lazy-route';
 // App chunk downloads, same as every lazy route inside it.
 const App = dynamic(() => import('../App'), {
   ssr: false,
-  loading: () => <RouteFallback />,
+  loading: () => <RouteFallback shell />,
 });
 export default function Shell() {
   return <App />;

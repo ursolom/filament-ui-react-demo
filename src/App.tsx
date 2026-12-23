@@ -41,7 +41,7 @@ export default function App() {
   }, [panelId]);
   if (!panelId) return <RouteFallback />;
   return (
-    <LazyRoute resetKey={pathname}>
+    <LazyRoute resetKey={pathname} fallback={<RouteFallback shell />}>
       <DemoApp pathname={pathname} navigate={navigate} />
     </LazyRoute>
   );

@@ -20,8 +20,14 @@ import {
   type ReactNode,
 } from 'react';
 
-/** Skeleton shown while a route chunk loads. */
-export function RouteFallback() {
+/**
+ * Skeleton shown while a route chunk loads. Inside the shell it is
+ * just the content region (the real sidebar/header stay mounted);
+ * `shell` is for the very first paint before the shell chunk has
+ * arrived, where it mirrors the shell layout (sidebar + heading +
+ * card) so the page never starts as a blank or shapeless main.
+ */
+export function RouteFallback({ shell = false }: { shell?: boolean }) {
   const bar = (width: string, height = '1rem') => (
     <span
       data-testid="page-skeleton-bar"
@@ -36,19 +42,14 @@ export function RouteFallback() {
       }}
     />
   );
-  return (
+  const content = (
     <div
-      role="status"
-      aria-label="Loading page"
-      aria-busy="true"
-      data-testid="page-skeleton"
       style={{
-        minHeight: '12rem',
-        padding: '1.5rem',
+        flex: 1,
+        minWidth: 0,
         display: 'flex',
         flexDirection: 'column',
         gap: '1rem',
-        boxSizing: 'border-box',
       }}
     >
       {bar('38%', '2rem')}
@@ -71,6 +72,34 @@ export function RouteFallback() {
         {bar('70%')}
         {bar('100%', '2.25rem')}
       </div>
+    </div>
+  );
+  return (
+    <div
+      role="status"
+      aria-label="Loading page"
+      aria-busy="true"
+      data-testid="page-skeleton"
+      style={{
+        minHeight: '12rem',
+        padding: '1.5rem',
+        display: 'flex',
+        gap: '2rem',
+        boxSizing: 'border-box',
+      }}
+    >
+      {shell ? (
+        <div aria-hidden="true" className="fi-demo-shell-skeleton-sidebar">
+          {bar('55%', '1.75rem')}
+          {bar('100%', '2.25rem')}
+          {bar('80%')}
+          {bar('65%')}
+          {bar('75%')}
+          {bar('60%')}
+          {bar('70%')}
+        </div>
+      ) : null}
+      {content}
     </div>
   );
 }
@@ -153,13 +182,17 @@ export class RouteErrorBoundary extends Component<
 export function LazyRoute({
   resetKey,
   children,
+  fallback,
 }: {
   resetKey: string;
   children: ReactNode;
+  /** Defaults to the content-region skeleton; pass the shell
+      variant only before the shell itself has mounted. */
+  fallback?: ReactNode;
 }) {
   return (
     <RouteErrorBoundary resetKey={resetKey}>
-      <Suspense fallback={<RouteFallback />}>{children}</Suspense>
+      <Suspense fallback={fallback ?? <RouteFallback />}>{children}</Suspense>
     </RouteErrorBoundary>
   );
 }

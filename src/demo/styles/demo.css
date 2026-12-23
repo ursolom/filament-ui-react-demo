@@ -79,6 +79,41 @@
 .fi-demo-widget-full {
   grid-column: 1 / -1;
   min-width: 0;
+  /* The stats-overview inner grid uses container-query columns
+     (@xl -> fi-grid-cols-c-xl); without a container ancestor those
+     queries never match and the stat cards stack full-width.
+     Making the full-width widget slot the container lets them
+     resolve against the widget's own width. */
+  container-type: inline-size;
+}
+
+/* Chart assistive data tables are sr-only (absolute, 1px, clipped),
+   but a <table> ignores the 1px box and keeps its min-content
+   height (~900px on the shop dashboard), expanding the document's
+   scrollable overflow into a huge empty scroll below the content.
+   Fixed positioning keeps the clipped table out of the scroll area
+   without touching its table semantics for assistive tech. */
+.fi-wi-chart-assistive {
+  position: fixed;
+  top: 0;
+  left: 0;
+}
+
+/* First-paint shell skeleton sidebar (lazy-route RouteFallback
+   shell variant): mirrors the real sidebar width, hidden where
+   the real sidebar collapses. */
+.fi-demo-shell-skeleton-sidebar {
+  display: none;
+}
+
+@media (min-width: 64rem) {
+  .fi-demo-shell-skeleton-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    inline-size: 16rem;
+    flex-shrink: 0;
+  }
 }
 
 .fi-demo-page-heading {
