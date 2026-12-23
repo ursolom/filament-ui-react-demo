@@ -526,12 +526,18 @@ function ResourceListPageInner({
           });
         }
       : undefined,
-    recordUrl: (record: DemoRecord) =>
+    // Row click destination matches official Filament per resource:
+    // full-view resources open the view page, full resources the
+    // edit page, manage resources have no record page — row click
+    // opens the ManageRecords edit modal (no recordUrl at all, so
+    // the package default applies).
+    recordUrl:
       def.archetype === 'manage'
         ? undefined
-        : def.archetype === 'full-view'
-          ? `${base}/${record.id}`
-          : `${base}/${record.id}/edit`,
+        : (record: DemoRecord) =>
+            def.archetype === 'full-view'
+              ? `${base}/${record.id}`
+              : `${base}/${record.id}/edit`,
     onRecordUpdate: (record: DemoRecord, column: string, value: unknown) => {
       ctx.store.update(def.collection, record.id, { [column]: value } as never);
     },

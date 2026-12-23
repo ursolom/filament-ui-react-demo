@@ -1,11 +1,7 @@
 /** Demo route switcher: /admin/* and /app/* mount the Demo panels. */
 import { useEffect } from 'react';
 import {
-  applyMotionMode,
-  initSharedElementMorph,
-  initSlidingIndicators,
   panelIdForPath,
-  readStoredMotionMode,
   usePathname,
   type Navigate,
 } from 'filament-ui-react/layout';
@@ -21,15 +17,6 @@ export { RouteFallback as PageFallback };
 
 export default function App() {
   const [pathname, navigate] = usePathname();
-  useEffect(() => {
-    applyMotionMode(readStoredMotionMode(), false);
-    const stopIndicators = initSlidingIndicators();
-    const stopMorph = initSharedElementMorph();
-    return () => {
-      stopIndicators();
-      stopMorph();
-    };
-  }, []);
   const panelId = panelIdForPath(pathname);
   useEffect(() => {
     if (!panelId) return;
