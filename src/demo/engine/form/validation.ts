@@ -24,6 +24,10 @@ export function validateFields(
   const errors: FormErrors = {};
   for (const field of fields) {
     if (field.visibleWhen && !field.visibleWhen(data, opts.operation)) continue;
+    // Disabled fields are not validated in Filament (the value is
+    // system-generated, e.g. order number / slug): requiring them
+    // made create forms impossible to submit.
+    if (field.disabled) continue;
     const value = data[field.name];
     const label = field.label ?? field.name;
     if (field.required && isEmpty(value)) {

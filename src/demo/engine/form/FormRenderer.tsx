@@ -182,12 +182,27 @@ export function FormRenderer({ schema, data, errors, ctx, operation, onChange, p
   if (schema.tabs?.length) {
     return (
       <Tabs
-        tabs={schema.tabs.map((tab, i) => ({
-          id: `tab-${i}`,
-          label: tab.label,
-          icon: tab.icon,
-          content: renderSections(tab.sectionIndexes, true),
-        }))}
+        tabs={schema.tabs.map((tab, i) => {
+          // Validation errors in a hidden tab are invisible without
+          // a badge: the submit toast says "fix highlighted fields"
+          // but nothing on screen is highlighted.
+          const errorCount = tab.sectionIndexes.reduce(
+            (count, sectionIndex) =>
+              count +
+              (schema.sections[sectionIndex]?.fields.filter(
+                (field) => errors[field.name],
+              ).length ?? 0),
+            0,
+          );
+          return {
+            id: `tab-${i}`,
+            label: tab.label,
+            icon: tab.icon,
+            badge: errorCount > 0 ? errorCount : undefined,
+            badgeColor: 'danger' as const,
+            content: renderSections(tab.sectionIndexes, true),
+          };
+        })}
       />
     );
   }

@@ -215,6 +215,19 @@ export const OrderResource: ResourceDef = {
     notes: null,
     deletedAt: null,
   }),
+  // Relationship repeater rows live in orderItems, not on the order
+  // record: hydrate them or the edit form shows one blank item and
+  // can never save ("product field is required").
+  fillEditData: (ctx, record) => ({
+    items: ctx
+      .all('orderItems')
+      .filter((item) => item.orderId === record.id)
+      .map((item) => ({
+        productId: item.productId,
+        qty: item.qty,
+        unitPrice: item.unitPrice,
+      })),
+  }),
   beforeSave: (ctx, data, _operation, record) => {
     const items = orderItemInputs(ctx, data);
     const {

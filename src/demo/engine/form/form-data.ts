@@ -58,6 +58,41 @@ function fileDisplayName(url: string, fallback: string): string {
   return url.split('/').pop() || fallback;
 }
 
+/**
+ * One already-stored file as a form item. Seeded records hold
+ * http(s) URLs (previewable); records saved after a resumable
+ * upload hold the storage key (uploads/<id>/<filename>) — the
+ * API serves no download route, so a key rides as `path`, never
+ * as a `url` the preview would 404 on.
+ */
+function existingFileItem(
+  stored: string,
+  index: number,
+  fallbackName: string,
+): UploadedFileItem {
+  const isUrl = /^https?:\/\//.test(stored);
+  return {
+    id: `existing-${index}`,
+    name: fileDisplayName(stored, fallbackName),
+    size: 0,
+    type: 'image/jpeg',
+    ...(isUrl ? { url: stored } : { path: stored }),
+  } as UploadedFileItem;
+}
+
+/**
+ * The record value for one uploaded item: the server storage
+ * key when the resumable upload completed, else the seeded
+ * http(s) URL. The local blob:/data: preview URL must never be
+ * persisted — it dies with the tab and would save as a broken
+ * image reference.
+ */
+function storedFileValue(item: UploadedFileItem): string {
+  if (item.path) return item.path;
+  if (item.url && /^https?:\/\//.test(item.url)) return item.url;
+  return item.name;
+}
+
 export function initialData(
   schema: FormSchemaDef,
   record?: Record<string, unknown> | null,
@@ -75,22 +110,12 @@ export function initialData(
               : null
             : defaultFor(field);
       if (field.kind === 'file' && Array.isArray(fromRecord)) {
-        data[field.name] = (fromRecord as string[]).map((url, i) => ({
-          id: `existing-${i}`,
-          name: fileDisplayName(url, `image-${i + 1}`),
-          size: 0,
-          type: 'image/jpeg',
-          url,
-        })) as UploadedFileItem[];
+        data[field.name] = (fromRecord as string[]).map((stored, i) =>
+          existingFileItem(stored, i, `image-${i + 1}`),
+        );
       }
       if (field.kind === 'file' && typeof fromRecord === 'string' && fromRecord) {
-        data[field.name] = {
-          id: 'existing-0',
-          name: fileDisplayName(fromRecord, 'file'),
-          size: 0,
-          type: 'image/jpeg',
-          url: fromRecord,
-        } as UploadedFileItem;
+        data[field.name] = existingFileItem(fromRecord, 0, 'file');
       }
     }
   }
@@ -120,10 +145,9 @@ export function coerceData(fields: FieldDef[], data: FormData): FormData {
       value = isEmpty(value) ? null : Number(value);
     } else if (field.kind === 'file') {
       if (Array.isArray(value)) {
-        value = (value as UploadedFileItem[]).map((f) => f.url ?? f.name);
+        value = (value as UploadedFileItem[]).map(storedFileValue);
       } else if (value && typeof value === 'object') {
-        const item = value as UploadedFileItem;
-        value = item.url ?? item.name;
+        value = storedFileValue(value as UploadedFileItem);
       } else {
         value = null;
       }

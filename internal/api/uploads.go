@@ -118,6 +118,16 @@ func uploadManagerOr500(w http.ResponseWriter) (*upload.Manager, bool) {
 // size is required (0 is a valid empty file); chunkSize defaults
 // to 1 MiB. The 201 snapshot carries uploadId, the storage key,
 // chunkCount and expiresAt.
+//
+// Resume-init: a client that persisted its session (the package
+// transport does, in localStorage) re-POSTs init with that
+// sessionId after an interruption/reload. That must return the
+// existing session — received/missing chunks included — instead
+// of opening a second empty one and orphaning the first. The
+// lookup is tenant-scoped like every other operation, a
+// declaration that disagrees with the session is a 409, and a
+// gone/expired session answers 404/410 so the client starts a
+// fresh session rather than failing.
 func uploadInit(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Filename    string `json:"filename"`
@@ -127,6 +137,8 @@ func uploadInit(w http.ResponseWriter, r *http.Request) {
 		ContentType string `json:"contentType"`
 		ChunkSize   int64  `json:"chunkSize"`
 		Checksum    string `json:"checksum"`
+		SessionID   string `json:"sessionId"`
+		UploadID    string `json:"uploadId"`
 	}
 	if err := httpx.DecodeLimit(r, &body, uploadInitBodyLimit); err != nil {
 		httpx.JSON(w, 400, map[string]string{"error": "invalid json"})
@@ -145,6 +157,27 @@ func uploadInit(w http.ResponseWriter, r *http.Request) {
 	}
 	manager, ok := uploadManagerOr500(w)
 	if !ok {
+		return
+	}
+	if resumeID := body.SessionID; resumeID != "" || body.UploadID != "" {
+		if resumeID == "" {
+			resumeID = body.UploadID
+		}
+		snapshot, err := manager.Status(organizationID(r), resumeID)
+		if err != nil {
+			writeUploadError(w, err)
+			return
+		}
+		if snapshot.Size != *body.Size ||
+			(body.ChunkSize != 0 && snapshot.ChunkSize != body.ChunkSize) ||
+			(body.Checksum != "" && snapshot.Checksum != "" &&
+				!strings.EqualFold(snapshot.Checksum, body.Checksum)) {
+			httpx.JSON(w, 409, map[string]string{
+				"error": "sessionId does not match the declared file",
+			})
+			return
+		}
+		httpx.JSON(w, 200, snapshot)
 		return
 	}
 	snapshot, err := manager.Init(organizationID(r), userID(r), upload.InitRequest{

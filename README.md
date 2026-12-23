@@ -131,13 +131,18 @@ organization of its own instead of joining the demo tenant.
 `POST /api/uploads` opens a session declaring
 `{filename, size, mimeType, chunkSize?, checksum?}` (`mime`/
 `contentType` accepted as aliases; `chunkSize` defaults to 1 MiB,
-64 KiB–4 MiB; `checksum` is the optional SHA-256 hex of the whole
+64 KiB–8 MiB; `checksum` is the optional SHA-256 hex of the whole
 file) and returns `201 {uploadId, key, chunkCount, expiresAt, …}`.
 Chunks are raw bodies at `PUT|POST /api/uploads/{id}/chunks/{index}`
 (or `…/chunks?index=&offset=`), in any order, exactly `chunkSize`
 bytes except the last; a declared offset (`?offset=`,
 `X-Upload-Offset`, or `Content-Range`) must agree with the index,
-and re-sending an index overwrites it. `GET /api/uploads/{id}` is
+and re-sending an index overwrites it. Re-POSTing init with a
+persisted `sessionId` (what the package transport does after a
+reload) returns that existing session with its received/missing
+chunks instead of opening a new one — 409 if the declaration
+disagrees, 404/410 if it is gone, so the client starts fresh.
+`GET /api/uploads/{id}` is
 the resume point after an interruption — `receivedBytes` plus the
 exact `receivedChunks`/`missingChunks`. `POST …/complete`
 (optional `{checksum}`) assembles the file, verifies size and
@@ -150,6 +155,13 @@ unfinished session (a completed one is 409). Errors are the usual
 or another organization's upload (indistinguishable), 409 conflict,
 410 expired, 413 over the size cap, 415 MIME type not allowlisted,
 422 incomplete/checksum, 429 rate/quota caps.
+
+The demo's file fields (Product images, Post image, Expense
+receipt) upload through these endpoints via
+`src/demo/lib/resumable-upload.ts` — 256 KiB chunks (within the
+64 KiB–8 MiB bounds, small enough that pause/resume/cancel/retry
+are observable), whole-file SHA-256, session cookie auth; the
+completed storage `key` is what the form persists on the record.
 
 Sessions belong to the caller's organization and are stored on
 local disk (`UPLOAD_DIR`, default under the OS temp dir) with their

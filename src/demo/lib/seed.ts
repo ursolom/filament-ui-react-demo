@@ -489,7 +489,9 @@ export function buildSeedState(
       securityStock,
       featured: rng.chance(0.2),
       isVisible: rng.chance(0.92),
-      oldPrice: rng.chance(0.3) ? round2(price * 1.25) : null,
+      // Compare-at price is required in the form: seeding null made
+      // most product edit forms impossible to save.
+      oldPrice: round2(price * 1.25),
       price,
       cost,
       type: rng.chance(0.85) ? 'deliverable' : 'downloadable',
