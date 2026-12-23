@@ -1155,7 +1155,7 @@ export function buildSeedState(
     seedProfile: profile,
     appVersion,
     session: { userId: users[0].id, panel: 'admin', tenantId: teams[0]?.id ?? null },
-    preferences: { theme: 'system', sidebarCollapsed: false, tables: {} },
+    preferences: { theme: 'light', sidebarCollapsed: false, tables: {} },
     entities,
     databaseNotifications: toMap(databaseNotifications),
   };
