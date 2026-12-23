@@ -403,10 +403,14 @@ model DatabaseNotification {
 model Record {
   collection String
   id String
+  // Tenant scope: every Go API query predicates on this column
+  // (ids are globally unique, so the PK stays (collection, id)).
+  organizationId String @default("team_1") @map("organization_id")
   data Json
   @@id([collection, id])
   @@map("records")
   @@index([collection])
+  @@index([organizationId, collection, id])
 }
 
 model AppState {
@@ -420,11 +424,13 @@ model AppState {
 // auth_users(id, email unique, name, password_hash, created_at).
 // passwordHash is `pbkdf2$210000$saltB64$hashB64` (PBKDF2-HMAC-SHA256).
 model AuthUser {
-  id           String   @id
-  email        String   @unique
-  name         String
-  passwordHash String   @map("password_hash")
-  createdAt    DateTime @default(now()) @map("created_at")
+  id             String   @id
+  email          String   @unique
+  name           String
+  organizationId String   @default("team_1") @map("organization_id")
+  passwordHash   String   @map("password_hash")
+  createdAt      DateTime @default(now()) @map("created_at")
 
+  @@index([organizationId])
   @@map("auth_users")
 }

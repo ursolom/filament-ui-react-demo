@@ -5,7 +5,7 @@ import { RegisterPage } from 'filament-ui-react/components/panels';
 import { type Navigate } from 'filament-ui-react/layout';
 import { type DemoCtx } from '../types';
 import { AuthShell } from './AuthShell';
-import { ensureDemoUser, postAuth } from './LoginRoute';
+import { ensureDemoUser, postAuth } from './auth-session';
 
 export function RegisterRoute({
   ctx,

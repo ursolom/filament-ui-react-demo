@@ -18,6 +18,7 @@ export function RegisterTeamPage({
 }) {
   const [name, setName] = useState('');
   const [error, setError] = useState<string | undefined>();
+  const [submitting, setSubmitting] = useState(false);
   return (
     <AuthShell variant="production">
       <Section heading="New team">
@@ -25,10 +26,14 @@ export function RegisterTeamPage({
           className="fi-demo-auth-form"
           onSubmit={(event) => {
             event.preventDefault();
+            // Guard the double-submit: creating a team is not
+            // idempotent, a second submit would create a duplicate.
+            if (submitting) return;
             if (!name.trim()) {
               setError('The name field is required.');
               return;
             }
+            setSubmitting(true);
             const team = ctx.store.create('teams', { name: name.trim() });
             const user = sessionUser(ctx.state);
             if (user) {
@@ -45,10 +50,15 @@ export function RegisterTeamPage({
             label="Name"
             required
             value={name}
-            onChange={(v) => setName(String(v ?? ''))}
+            onChange={(v) => {
+              setName(String(v ?? ''));
+              if (error) setError(undefined);
+            }}
             error={error}
           />
-          <Button type="submit">Create team</Button>
+          <Button type="submit" processing={submitting} disabled={submitting}>
+            Create team
+          </Button>
         </form>
       </Section>
     </AuthShell>

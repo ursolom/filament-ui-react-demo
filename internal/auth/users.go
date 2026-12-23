@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/mail"
 	"os"
 	"strings"
 	"sync"
@@ -15,15 +16,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"filament-ui-react-demo/internal/db"
+	"filament-ui-react-demo/internal/tenant"
 )
 
 // User is an auth account. PasswordHash never leaves the server.
 type User struct {
-	ID           string    `json:"id"`
-	Email        string    `json:"email"`
-	Name         string    `json:"name"`
-	PasswordHash string    `json:"-"`
-	CreatedAt    time.Time `json:"createdAt"`
+	ID             string    `json:"id"`
+	Email          string    `json:"email"`
+	Name           string    `json:"name"`
+	OrganizationID string    `json:"organizationId"`
+	PasswordHash   string    `json:"-"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 // Seeded demo account: the same public credentials the login page
@@ -31,10 +34,18 @@ type User struct {
 // The id matches the demo store's seeded user so the client session
 // maps straight onto it.
 const (
-	DemoUserID   = "user_1"
-	DemoEmail    = "admin@filamentphp.com"
-	DemoName     = "Demo User"
-	demoPassword = "demo.Filament@2021!"
+	DemoUserID         = "user_1"
+	DemoEmail          = "admin@filamentphp.com"
+	DemoName           = "Demo User"
+	DemoOrganizationID = tenant.DefaultID
+	// Second seeded organization (Globex) and its admin, with the
+	// same public demo password, so tenant isolation is visible
+	// with real seeded accounts.
+	SecondUserID         = "user_2"
+	SecondEmail          = "admin@globex.example.com"
+	SecondName           = "Globex Admin"
+	SecondOrganizationID = tenant.SecondID
+	demoPassword         = "demo.Filament@2021!"
 )
 
 // userStore persists auth users. Exactly one backend is active: a
@@ -83,32 +94,44 @@ func openPostgres(pool *pgxpool.Pool) (*userStore, error) {
 		id text PRIMARY KEY,
 		email text NOT NULL UNIQUE,
 		name text NOT NULL,
+		organization_id text NOT NULL DEFAULT 'team_1',
 		password_hash text NOT NULL,
 		created_at timestamptz NOT NULL DEFAULT now()
 	)`)
 	if err != nil {
 		return nil, err
 	}
-	// Seed the public demo user once; an existing row (e.g. a changed
-	// password) is left untouched. Check first so the PBKDF2 hash is
-	// only computed on the boot that actually seeds.
-	var exists bool
-	err = pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM auth_users WHERE email = $1)`,
-		DemoEmail).Scan(&exists)
-	if err != nil {
+	// Converge a pre-tenant table (migration 0004): existing users
+	// keep the default organization, so the demo account and any
+	// previously registered account keep their data access.
+	if _, err := pool.Exec(ctx, `ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS organization_id text NOT NULL DEFAULT 'team_1'`); err != nil {
 		return nil, err
 	}
-	if !exists {
+	_, _ = pool.Exec(ctx, `CREATE INDEX IF NOT EXISTS auth_users_organization_idx ON auth_users (organization_id)`)
+	// Seed the public demo users once (one per seeded
+	// organization); existing rows are left untouched.
+	for _, seedUser := range []struct{ id, email, name, org string }{
+		{DemoUserID, DemoEmail, DemoName, DemoOrganizationID},
+		{SecondUserID, SecondEmail, SecondName, SecondOrganizationID},
+	} {
+		var exists bool
+		err = pool.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM auth_users WHERE email = $1)`,
+			seedUser.email).Scan(&exists)
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			continue
+		}
 		hash, err := HashPassword(demoPassword)
 		if err != nil {
 			return nil, err
 		}
-		_, err = pool.Exec(ctx,
-			`INSERT INTO auth_users (id, email, name, password_hash)
-			 VALUES ($1, $2, $3, $4) ON CONFLICT (email) DO NOTHING`,
-			DemoUserID, DemoEmail, DemoName, hash)
-		if err != nil {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO auth_users (id, email, name, organization_id, password_hash)
+			 VALUES ($1, $2, $3, $4, $5) ON CONFLICT (email) DO NOTHING`,
+			seedUser.id, seedUser.email, seedUser.name, seedUser.org, hash); err != nil {
 			return nil, err
 		}
 	}
@@ -124,11 +147,14 @@ func newMemoryStore() *userStore {
 	hash, err := HashPassword(demoPassword)
 	if err == nil {
 		s.insert(&User{
-			ID:           DemoUserID,
-			Email:        DemoEmail,
-			Name:         DemoName,
-			PasswordHash: hash,
-			CreatedAt:    time.Now().UTC(),
+			ID: DemoUserID, Email: DemoEmail, Name: DemoName,
+			OrganizationID: DemoOrganizationID,
+			PasswordHash:   hash, CreatedAt: time.Now().UTC(),
+		})
+		s.insert(&User{
+			ID: SecondUserID, Email: SecondEmail, Name: SecondName,
+			OrganizationID: SecondOrganizationID,
+			PasswordHash:   hash, CreatedAt: time.Now().UTC(),
 		})
 	}
 	return s
@@ -146,7 +172,7 @@ func normalizeEmail(email string) string {
 func (s *userStore) findByEmail(email string) (*User, bool) {
 	email = normalizeEmail(email)
 	if s.pool != nil {
-		return s.queryOne(`SELECT id, email, name, password_hash, created_at
+		return s.queryOne(`SELECT id, email, name, organization_id, password_hash, created_at
 			FROM auth_users WHERE email = $1`, email)
 	}
 	s.mu.RLock()
@@ -157,7 +183,7 @@ func (s *userStore) findByEmail(email string) (*User, bool) {
 
 func (s *userStore) findByID(id string) (*User, bool) {
 	if s.pool != nil {
-		return s.queryOne(`SELECT id, email, name, password_hash, created_at
+		return s.queryOne(`SELECT id, email, name, organization_id, password_hash, created_at
 			FROM auth_users WHERE id = $1`, id)
 	}
 	s.mu.RLock()
@@ -171,7 +197,8 @@ func (s *userStore) queryOne(sql, arg string) (*User, bool) {
 	defer cancel()
 	var u User
 	err := s.pool.QueryRow(ctx, sql, arg).Scan(
-		&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.CreatedAt)
+		&u.ID, &u.Email, &u.Name, &u.OrganizationID, &u.PasswordHash, &u.CreatedAt)
+	u.OrganizationID = tenant.Normalize(u.OrganizationID)
 	if err != nil {
 		return nil, false
 	}
@@ -226,14 +253,22 @@ func Register(name, email, password string) (User, error) {
 func (s *userStore) register(name, email, password string) (User, error) {
 	name = strings.TrimSpace(name)
 	email = normalizeEmail(email)
+	// Length caps keep one registration from storing unbounded
+	// name/email text (the request body cap alone allows ~16KB).
+	// The email must parse as exactly one bare address — no display
+	// name, spaces or control characters ride into storage.
+	addr, addrErr := mail.ParseAddress(email)
 	switch {
 	case name == "":
 		return User{}, fmt.Errorf("%w: name is required", ErrInvalidInput)
-	case !strings.Contains(email, "@") || strings.HasPrefix(email, "@") ||
-		strings.HasSuffix(email, "@"):
+	case len(name) > 200:
+		return User{}, fmt.Errorf("%w: name is too long", ErrInvalidInput)
+	case len(email) > 254 || addrErr != nil || addr.Address != email:
 		return User{}, fmt.Errorf("%w: a valid email is required", ErrInvalidInput)
 	case len(password) < 8:
 		return User{}, fmt.Errorf("%w: password must be at least 8 characters", ErrInvalidInput)
+	case len(password) > 4096:
+		return User{}, fmt.Errorf("%w: password is too long", ErrInvalidInput)
 	}
 
 	hash, err := HashPassword(password)
@@ -244,21 +279,28 @@ func (s *userStore) register(name, email, password string) (User, error) {
 	if err != nil {
 		return User{}, err
 	}
+	// A newly registered account gets its own fresh organization:
+	// it must not join the demo tenant and see its records.
+	orgID, err := newOrganizationID()
+	if err != nil {
+		return User{}, err
+	}
 	u := &User{
-		ID:           id,
-		Email:        email,
-		Name:         name,
-		PasswordHash: hash,
-		CreatedAt:    time.Now().UTC(),
+		ID:             id,
+		Email:          email,
+		Name:           name,
+		OrganizationID: orgID,
+		PasswordHash:   hash,
+		CreatedAt:      time.Now().UTC(),
 	}
 
 	if s.pool != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		err := s.pool.QueryRow(ctx,
-			`INSERT INTO auth_users (id, email, name, password_hash)
-			 VALUES ($1, $2, $3, $4) RETURNING created_at`,
-			u.ID, u.Email, u.Name, u.PasswordHash).Scan(&u.CreatedAt)
+			`INSERT INTO auth_users (id, email, name, organization_id, password_hash)
+			 VALUES ($1, $2, $3, $4, $5) RETURNING created_at`,
+			u.ID, u.Email, u.Name, u.OrganizationID, u.PasswordHash).Scan(&u.CreatedAt)
 		if err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation
@@ -284,4 +326,12 @@ func newUserID() (string, error) {
 		return "", err
 	}
 	return "user_" + hex.EncodeToString(b), nil
+}
+
+func newOrganizationID() (string, error) {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return "org_" + hex.EncodeToString(b), nil
 }

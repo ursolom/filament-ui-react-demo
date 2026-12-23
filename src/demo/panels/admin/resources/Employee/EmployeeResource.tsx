@@ -2,7 +2,10 @@
 
 import { employeeLeaveRequestsRelationManager } from './relation-managers/LeaveRequestsRelationManager';
 import { employeeTimesheetsRelationManager } from './relation-managers/TimesheetsRelationManager';
-import { EmployeeStatsWidget } from './widgets/EmployeeStatsWidget';
+import {
+  EmployeeStatsWidget,
+  EmployeeStatsQuery,
+} from './widgets/EmployeeStatsWidget';
 import {
   enumOptions,
   enumBadge,
@@ -24,6 +27,7 @@ import {
 } from '../../../../types';
 import { type FilterDef } from 'filament-ui-react/components/tables';
 import { EMPLOYMENT_TYPE } from 'filament-ui-react/state';
+import { employeeGlobalSearch } from '../meta';
 
 /* ================================================================== */
 /* DEMO-RESOURCE-009 — HR / Employees                                  */
@@ -304,6 +308,7 @@ export const EmployeeResource: ResourceDef = {
   // EmployeeStats (§6), bound to the filtered query.
 
   headerStats: EmployeeStatsWidget,
+  headerStatsQuery: EmployeeStatsQuery,
 
   listHeaderActions: [
     {
@@ -426,11 +431,5 @@ export const EmployeeResource: ResourceDef = {
     employeeLeaveRequestsRelationManager,
   ],
 
-  globalSearch: {
-    attributes: (record) => [str(record.name), str(record.email), str(record.jobTitle)],
-    detail: (record, ctx) => ({
-      label: 'Department',
-      value: ctx.rel('departments', record.departmentId, 'name'),
-    }),
-  },
+  globalSearch: employeeGlobalSearch,
 };

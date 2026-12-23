@@ -1,7 +1,10 @@
 /** EmployeeStats header widget, bound to the filtered query. */
 
 import { str } from '../../shared/hr';
-import { type DemoRecord } from '../../../../../types';
+import {
+  type DemoRecord,
+  type ResourceDef,
+} from '../../../../../types';
 import { type StatDef } from 'filament-ui-react/components/widgets';
 
 export function EmployeeStatsWidget(records: DemoRecord[]): StatDef[] {
@@ -29,3 +32,36 @@ export function EmployeeStatsWidget(records: DemoRecord[]): StatDef[] {
     { label: 'Avg Tenure', value: `${avgTenure.toFixed(1)} years`, color: 'warning' },
   ];
 }
+
+/**
+ * Server aggregates for the same stats. Avg Tenure is approximate
+ * server-side: tenure at the midpoint of min/max hireDate instead
+ * of the local mean over every hire date (no avg-of-date
+ * aggregate exists).
+ */
+export const EmployeeStatsQuery: NonNullable<ResourceDef['headerStatsQuery']> = {
+  agg: ['count', 'avg:salary', 'min:hireDate', 'max:hireDate'],
+  groupBy: ['isActive'],
+  fromStats: (stats) => {
+    const min = Date.parse(str(stats.mins.hireDate));
+    const max = Date.parse(str(stats.maxs.hireDate));
+    const avgTenure =
+      Number.isFinite(min) && Number.isFinite(max)
+        ? (Date.now() - (min + max) / 2) / 86400000 / 365.25
+        : 0;
+    return [
+      { label: 'Total Employees', value: stats.count },
+      {
+        label: 'Active Employees',
+        value: stats.groups.isActive?.true ?? 0,
+        color: 'success',
+      },
+      {
+        label: 'Avg Salary',
+        value: `$${Math.round(stats.avgs.salary ?? 0).toLocaleString('en-US')}`,
+        color: 'info',
+      },
+      { label: 'Avg Tenure', value: `${avgTenure.toFixed(1)} years`, color: 'warning' },
+    ];
+  },
+};

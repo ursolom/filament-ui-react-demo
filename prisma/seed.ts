@@ -66,11 +66,18 @@ async function main() {
     update: { data: envelope as never },
   });
   for (const [collection, records] of Object.entries(envelope.entities)) {
-    for (const [id, data] of Object.entries(records)) {
+    for (const [id, raw] of Object.entries(records)) {
+      // Tenant scope: explicit organizationId wins, a teams record
+      // is its own organization, legacy records are team_1.
+      const record = raw as Record<string, unknown>;
+      const organizationId =
+        (record.organizationId as string) ||
+        (collection === 'teams' ? id : 'team_1');
+      const data = { ...record, organizationId };
       await prisma.record.upsert({
         where: { collection_id: { collection, id } },
-        create: { collection, id, data: data as never },
-        update: { data: data as never },
+        create: { collection, id, organizationId, data: data as never },
+        update: { organizationId, data: data as never },
       });
     }
   }
@@ -79,8 +86,32 @@ async function main() {
     process.env.DEMO_USER_PASSWORD || DEMO_USER_PASSWORD_FALLBACK;
   await prisma.authUser.upsert({
     where: { email: DEMO_USER.email },
-    create: { ...DEMO_USER, passwordHash: hashPassword(password) },
-    update: { name: DEMO_USER.name, passwordHash: hashPassword(password) },
+    create: {
+      ...DEMO_USER,
+      organizationId: 'team_1',
+      passwordHash: hashPassword(password),
+    },
+    update: {
+      name: DEMO_USER.name,
+      organizationId: 'team_1',
+      passwordHash: hashPassword(password),
+    },
+  });
+  // Second seeded organization (Globex) admin, same demo password.
+  await prisma.authUser.upsert({
+    where: { email: 'admin@globex.example.com' },
+    create: {
+      id: 'user_2',
+      email: 'admin@globex.example.com',
+      name: 'Globex Admin',
+      organizationId: 'team_2',
+      passwordHash: hashPassword(password),
+    },
+    update: {
+      name: 'Globex Admin',
+      organizationId: 'team_2',
+      passwordHash: hashPassword(password),
+    },
   });
 
   console.log(

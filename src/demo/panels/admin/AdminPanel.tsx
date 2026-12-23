@@ -1,44 +1,51 @@
 /**
- * Phase 6 — Demo dashboards.
+ * Admin panel (DEMO-PANEL-001): login, the Welcome/Shop/HR
+ * dashboards, profile, and the 15 resources.
  *
- * DEMO-DASHBOARD-001 Welcome (Account + FilamentInfo + FeaturesOverview),
- * DEMO-DASHBOARD-002 Shop (filters form + DEMO-WIDGET-001..008),
- * DEMO-DASHBOARD-003 HR (DEMO-WIDGET-009..013).
- * All widget data is computed from the Phase 5 store; Shop widgets
- * react to the page filters except FlaggedOrders (spec-verified).
- * Exact per-widget queries are TODO-VERIFY in the spec; shapes and
- * filter reactivity follow DEMO_WIDGET_INDEX / dashboards/*.md.
+ * Code splitting: this module is the shell only. Dashboards,
+ * profile, login and each resource (descriptor + thin pages +
+ * engine) are lazy chunks loaded per route, so the initial admin
+ * load no longer carries every resource — see resources/meta.ts
+ * for the import-light routing metadata and resources/index.ts
+ * for the per-resource loaders. The AppShell chrome stays mounted
+ * while a route chunk loads; only the content area suspends.
  */
 
-
 import { type ReactNode } from 'react';
-import {
-  AppShell,
-  type Navigate,
-} from 'filament-ui-react/layout';
-import { EditProfileRoute } from '../../auth/EditProfileRoute';
-import { LoginRoute } from '../../auth/LoginRoute';
+import { AppShell, type Navigate } from 'filament-ui-react/layout';
+import { LazyRoute, lazyNamed } from '../../components/lazy-route';
 import { MissingRecordRedirect } from '../../components/MissingRecordRedirect';
 import { NotFoundPage } from '../../components/NotFoundPage';
-import {
-  ResourceCreatePage,
-  ResourceEditPage,
-  ResourceListPage,
-  ResourceManageRelatedPage,
-  ResourceViewPage,
-} from '../../engine';
-import {
-  type DemoCtx,
-  resourceBasePath,
-} from '../../types';
-import {
-  adminPanelWithBadges,
-  chromeData,
-} from '../shared/shell-chrome';
-import { HrDashboard } from './pages/HrDashboard';
-import { ShopDashboard } from './pages/ShopDashboard';
-import { WelcomeDashboard } from './pages/Welcome';
-import { matchAdminResource } from './resources';
+import { type DemoCtx } from '../../types';
+import { adminPanelWithBadges, chromeData } from '../shared/shell-chrome';
+import { matchAdminResource } from './resources/meta';
+import { ResourceRoute } from './resources/ResourceRoute';
+
+const LoginRoute = lazyNamed<{
+  ctx: DemoCtx;
+  panel: 'admin' | 'app';
+  navigate: Navigate;
+  returnTo?: string;
+}>(() => import('../../auth/LoginRoute'), 'LoginRoute');
+
+const EditProfileRoute = lazyNamed<{
+  ctx: DemoCtx;
+  navigate: Navigate;
+  panel: 'admin' | 'app';
+}>(() => import('../../auth/EditProfileRoute'), 'EditProfileRoute');
+
+const WelcomeDashboard = lazyNamed<{ ctx: DemoCtx }>(
+  () => import('./pages/Welcome'),
+  'WelcomeDashboard',
+);
+const ShopDashboard = lazyNamed<{ ctx: DemoCtx }>(
+  () => import('./pages/ShopDashboard'),
+  'ShopDashboard',
+);
+const HrDashboard = lazyNamed<{ ctx: DemoCtx }>(
+  () => import('./pages/HrDashboard'),
+  'HrDashboard',
+);
 
 export function AdminPanel({
   ctx,
@@ -55,11 +62,22 @@ export function AdminPanel({
   serverBadges?: Record<string, number> | null;
 }) {
   if (pathname === '/admin/login') {
-    return <LoginRoute ctx={ctx} panel="admin" navigate={navigate} />;
+    return (
+      <LazyRoute resetKey={pathname}>
+        <LoginRoute ctx={ctx} panel="admin" navigate={navigate} />
+      </LazyRoute>
+    );
   }
   if (!ctx.state.session.userId) {
     return (
-      <LoginRoute ctx={ctx} panel="admin" navigate={navigate} returnTo={pathname} />
+      <LazyRoute resetKey={pathname}>
+        <LoginRoute
+          ctx={ctx}
+          panel="admin"
+          navigate={navigate}
+          returnTo={pathname}
+        />
+      </LazyRoute>
     );
   }
 
@@ -72,47 +90,40 @@ export function AdminPanel({
   } else if (pathname === '/admin/hr') {
     content = <HrDashboard ctx={ctx} />;
   } else if (pathname === '/admin/profile') {
-    content = <EditProfileRoute ctx={ctx} navigate={navigate} />;
+    content = <EditProfileRoute ctx={ctx} navigate={navigate} panel="admin" />;
   } else {
     const match = matchAdminResource(pathname);
     if (!match) {
       content = (
-        <NotFoundPage navigate={navigate} backHref="/admin" backLabel="Back to Welcome" />
+        <NotFoundPage
+          navigate={navigate}
+          backHref="/admin"
+          backLabel="Back to Welcome"
+        />
       );
     } else if (match.page === 'list' || match.page === 'create') {
-      const Page = match.entry.pages[match.page];
-      content = Page ? (
-        <Page ctx={ctx} />
-      ) : match.page === 'list' ? (
-        <ResourceListPage def={match.entry.def} ctx={ctx} />
-      ) : (
-        <ResourceCreatePage def={match.entry.def} ctx={ctx} />
+      content = (
+        <ResourceRoute slug={match.meta.slug} page={match.page} ctx={ctx} />
       );
     } else {
       const record = match.recordId
-        ? ctx.get(match.entry.def.collection, match.recordId)
+        ? ctx.get(match.meta.collection, match.recordId)
         : null;
-      if (!record) {
-        content = (
-          <MissingRecordRedirect
-            ctx={ctx}
-            navigate={navigate}
-            listPath={resourceBasePath(match.entry.def)}
-            label={match.entry.def.modelLabel}
-          />
-        );
-      } else {
-        const Page = match.entry.pages[match.page];
-        content = Page ? (
-          <Page ctx={ctx} record={record} />
-        ) : match.page === 'edit' ? (
-          <ResourceEditPage def={match.entry.def} ctx={ctx} record={record} />
-        ) : match.page === 'related' ? (
-          <ResourceManageRelatedPage def={match.entry.def} ctx={ctx} record={record} />
-        ) : (
-          <ResourceViewPage def={match.entry.def} ctx={ctx} record={record} />
-        );
-      }
+      content = !record ? (
+        <MissingRecordRedirect
+          ctx={ctx}
+          navigate={navigate}
+          listPath={`/admin/${match.meta.slug}`}
+          label={match.meta.modelLabel}
+        />
+      ) : (
+        <ResourceRoute
+          slug={match.meta.slug}
+          page={match.page}
+          ctx={ctx}
+          record={record}
+        />
+      );
     }
   }
 
@@ -125,7 +136,7 @@ export function AdminPanel({
       chrome={chromeData(ctx, panel, navigate)}
     >
       {notice}
-      {content}
+      <LazyRoute resetKey={pathname}>{content}</LazyRoute>
     </AppShell>
   );
 }

@@ -15,15 +15,33 @@
  * tenants. Seed/reset is exposed in the user menu.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Navigate } from 'filament-ui-react/layout';
 import { usePersistenceStatus, useStore } from 'filament-ui-react/state/react';
-import { ensureDemoUser, type AuthUser } from './auth/LoginRoute';
+import { ensureDemoUser, type AuthUser } from './auth/auth-session';
 import { useDemoCtx } from './hooks/useDemoCtx';
 import { fetchCounts } from './lib/data-api';
 import { loadRouteData } from './lib/route-data';
-import { AdminPanel } from './panels/admin/AdminPanel';
-import { AppPanel } from './panels/app/AppPanel';
+import { LazyRoute, lazyNamed } from './components/lazy-route';
+import { type DemoCtx } from './types';
+
+// Panels are separate chunks: an /admin visit never downloads the
+// app panel (auth/tenancy routes) and vice versa. Each panel then
+// lazy-loads its own routes (dashboards, resources, auth pages).
+const AdminPanel = lazyNamed<{
+  ctx: DemoCtx;
+  pathname: string;
+  navigate: Navigate;
+  notice: ReactNode;
+  serverBadges?: Record<string, number> | null;
+}>(() => import('./panels/admin/AdminPanel'), 'AdminPanel');
+
+const AppPanel = lazyNamed<{
+  ctx: DemoCtx;
+  pathname: string;
+  navigate: Navigate;
+  notice: ReactNode;
+}>(() => import('./panels/app/AppPanel'), 'AppPanel');
 
 /** Go API origin; empty = same origin (mirrors src/state/apiSync.ts). */
 const API_BASE =
@@ -45,10 +63,11 @@ export function DemoApp({
   // local mirror. On mount, adopt the server user or drop a stale
   // local session; a network failure keeps the local state so an
   // offline/static deploy is not locked out by this check alone.
-  const authChecked = useRef(false);
   useEffect(() => {
-    if (authChecked.current) return;
-    authChecked.current = true;
+    // No one-shot ref guard: under StrictMode the first effect run
+    // is cleaned up (cancelled) and re-run, so a guard set on the
+    // first run would discard the only session check. The
+    // reconciliation below is idempotent, so re-running is safe.
     let cancelled = false;
     fetch(`${API_BASE}/api/auth/session`, { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : null))
@@ -91,7 +110,7 @@ export function DemoApp({
   }, [sessionUserId]);
 
   // Route-scoped data loading: dashboards stats only, list pages
-  // fetch their own single page (useServerList), record pages the
+  // fetch their own single page (DataTable dataSource), record pages the
   // single record, chrome counts + notifications. No route fetches
   // a whole collection. Failures are silent — local seed /
   // localStorage data stays on screen.
@@ -135,16 +154,20 @@ export function DemoApp({
 
   if (pathname === '/app' || pathname.startsWith('/app/')) {
     return (
-      <AppPanel ctx={ctx} pathname={pathname} navigate={navigate} notice={notice} />
+      <LazyRoute resetKey={pathname}>
+        <AppPanel ctx={ctx} pathname={pathname} navigate={navigate} notice={notice} />
+      </LazyRoute>
     );
   }
   return (
-    <AdminPanel
-      ctx={ctx}
-      pathname={pathname}
-      navigate={navigate}
-      notice={notice}
-      serverBadges={serverBadges}
-    />
+    <LazyRoute resetKey={pathname}>
+      <AdminPanel
+        ctx={ctx}
+        pathname={pathname}
+        navigate={navigate}
+        notice={notice}
+        serverBadges={serverBadges}
+      />
+    </LazyRoute>
   );
 }

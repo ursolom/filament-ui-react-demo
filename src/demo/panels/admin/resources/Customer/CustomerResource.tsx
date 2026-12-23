@@ -18,6 +18,7 @@ import {
   COUNTRY_CODE,
   enumLabel,
 } from 'filament-ui-react/state';
+import { customerGlobalSearch } from '../meta';
 
 /* ------------------------------------------------------------------ */
 /* DEMO-RESOURCE-003 — Shop / Customers                                */
@@ -176,7 +177,5 @@ export const CustomerResource: ResourceDef = {
 
   relationManagers: [customerAddressesRelationManager, customerPaymentsRelationManager],
 
-  globalSearch: {
-    attributes: (record) => [str(record.name), str(record.email)],
-  },
+  globalSearch: customerGlobalSearch,
 };

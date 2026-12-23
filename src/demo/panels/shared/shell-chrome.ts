@@ -19,38 +19,104 @@ import {
   navBadges,
   sessionUser,
 } from 'filament-ui-react/state';
-import {
-  type DemoCtx,
-  recordTitle,
-  resourceBasePath,
-} from '../../types';
-import { ALL_RESOURCES } from '../admin/resources';
+import { type DemoCtx } from '../../types';
+import { fetchSearch } from '../../lib/data-api';
+import { RESOURCE_META, metaRecordTitle } from '../admin/resources/meta';
 
 /**
- * Global search groups. Network-wise this fetches nothing: the
- * package shell only accepts static groups and filters client-side,
- * so results come from the local store scoped to the 5 searchable
- * resources. The scoped DTO endpoint (GET /api/search?collections=)
- * and fetchSearch() in lib/data-api are ready for an async
- * onSearch hook in the package (listed as a package gap).
+ * Static global search groups from the local store, scoped to
+ * the searchable resources. Kept as the fallback when the search
+ * API is unreachable (see onSearch below).
  */
 export function searchGroups(ctx: DemoCtx): GlobalSearchGroupDef[] {
-  return ALL_RESOURCES.filter((def) => def.globalSearch).map((def) => ({
+  return RESOURCE_META.filter((def) => def.globalSearch).map((def) => ({
     label: def.label,
     results: ctx.all(def.collection).map((record) => {
       const detail = def.globalSearch!.detail?.(record, ctx);
       return {
         id: `${def.slug}-${record.id}`,
-        title: recordTitle(def, record),
+        title: metaRecordTitle(def, record),
         href:
           def.globalSearch!.target === 'view'
-            ? `${resourceBasePath(def)}/${record.id}`
-            : `${resourceBasePath(def)}/${record.id}/edit`,
+            ? `/admin/${def.slug}/${record.id}`
+            : `/admin/${def.slug}/${record.id}/edit`,
         details: detail ? { [detail.label]: detail.value } : undefined,
         searchText: def.globalSearch!.attributes(record, ctx).join(' '),
       };
     }),
   }));
+}
+
+/** Static groups filtered to the query (API-failure fallback). */
+function filteredSearchGroups(
+  ctx: DemoCtx,
+  query: string,
+): GlobalSearchGroupDef[] {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return searchGroups(ctx)
+    .map((group) => ({
+      ...group,
+      results: group.results.filter((result) => {
+        const haystack = [
+          result.title,
+          result.searchText ?? '',
+          ...Object.values(
+            (result.details ?? {}) as Record<string, string>,
+          ),
+        ]
+          .join(' ')
+          .toLowerCase();
+        return terms.every((term) => haystack.includes(term));
+      }),
+    }))
+    .filter((group) => group.results.length > 0);
+}
+
+/**
+ * Async global search (shell onSearch, debounced by the package):
+ * GET /api/search scoped to the searchable resources' collections,
+ * hits grouped by resource. API failure falls back to the static
+ * local groups filtered client-side; an empty query (palette
+ * just opened) returns no suggestions.
+ */
+export async function onSearch(
+  ctx: DemoCtx,
+  query: string,
+  signal: AbortSignal,
+): Promise<GlobalSearchGroupDef[]> {
+  if (!query.trim()) return [];
+  const defs = RESOURCE_META.filter((def) => def.globalSearch);
+  const hits = await fetchSearch(
+    query,
+    defs.map((def) => def.collection),
+    25,
+    signal,
+  );
+  if (hits === null) {
+    return signal.aborted ? [] : filteredSearchGroups(ctx, query);
+  }
+  return defs
+    .map((def) => ({
+      label: def.label,
+      results: hits
+        .filter((hit) => hit.collection === def.collection)
+        .map((hit) => {
+          const local = ctx.get(def.collection, hit.id);
+          const detail = local
+            ? def.globalSearch!.detail?.(local, ctx)
+            : undefined;
+          return {
+            id: `${def.slug}-${hit.id}`,
+            title: hit.label,
+            href:
+              def.globalSearch!.target === 'view'
+                ? `/admin/${def.slug}/${hit.id}`
+                : `/admin/${def.slug}/${hit.id}/edit`,
+            details: detail ? { [detail.label]: detail.value } : undefined,
+          };
+        }),
+    }))
+    .filter((group) => group.results.length > 0);
 }
 
 export function adminPanelWithBadges(
@@ -79,6 +145,12 @@ export function adminPanelWithBadges(
   };
   return {
     ...adminPanelLayout,
+    // Demo panel config opt-in only (Filament AdminPanelProvider:
+    // globalSearchKeyBindings(['command+k', 'ctrl+k']) +
+    // globalSearchFieldKeyBindingSuffix()). Production default in
+    // the package shell is no binding; nothing is hard-coded there.
+    globalSearchKeyBindings: ['command+k', 'ctrl+k'],
+    globalSearchFieldKeyBindingSuffix: true,
     navigation: adminNavigation.map((group) => ({
       ...group,
       items: group.items.map((item) =>
@@ -148,6 +220,9 @@ export function chromeData(
         }))
       : undefined,
     searchGroups: panel.globalSearch ? searchGroups(ctx) : undefined,
+    onSearch: panel.globalSearch
+      ? (query, signal) => onSearch(ctx, query, signal)
+      : undefined,
     notifications: dbNotifications,
     notificationHandlers: {
       markAsRead: (id) => ctx.store.markNotificationRead(id),

@@ -12,15 +12,71 @@ import (
 	"sync"
 )
 
+// JSON writes v as the response body with the API's security
+// headers: authenticated JSON is never stored by caches, never
+// sniffed as another content type, and a direct navigation to an
+// API URL renders under a deny-all CSP (stored record text cannot
+// become a script-bearing document). Go's encoder also escapes
+// <, > and & by default.
 func JSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
 
 func Decode(r *http.Request, v any) error {
+	return DecodeLimit(r, v, 8<<20)
+}
+
+// DecodeLimit is Decode with an explicit body cap; auth endpoints
+// use a small one so a login attempt cannot make the server buffer
+// megabytes before the (deliberately expensive) password check.
+func DecodeLimit(r *http.Request, v any, maxBytes int64) error {
 	defer r.Body.Close()
-	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, 8<<20)).Decode(v)
+	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxBytes)).Decode(v)
+}
+
+// requestScheme is the scheme the client used, honouring a trusted
+// proxy's X-Forwarded-Proto (the deployment terminates TLS there).
+func requestScheme(r *http.Request) string {
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		return "https"
+	}
+	return "http"
+}
+
+// MutationOriginAllowed is the CSRF check for state-changing
+// requests. SameSite=Lax already keeps the session cookie off
+// cross-site POSTs in the same-origin deployment, but the split
+// deployment's SameSite=None cookie rides any cross-site request,
+// and a simple (no-preflight) form/fetch POST needs no CORS
+// permission to mutate — only to read the response. So a mutation
+// must come from this origin or a CORS-allowlisted frontend origin
+// when the browser tells us where it came from (Origin, or
+// Sec-Fetch-Site when Origin is absent). Requests with neither
+// header are non-browser clients, which CSRF cannot ride, and stay
+// allowed. Safe methods are always allowed; CORS governs reads.
+func MutationOriginAllowed(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		if _, ok := AllowedOrigin(r); ok {
+			return true
+		}
+		return origin == requestScheme(r)+"://"+r.Host
+	}
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "cross-site", "same-site":
+		return false
+	}
+	return true
 }
 
 // CORSAllowedOriginsEnv names the env var listing the exact origins
@@ -73,11 +129,7 @@ func CrossOriginAllowed(r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "https"
-	}
-	return origin != scheme+"://"+r.Host
+	return origin != requestScheme(r)+"://"+r.Host
 }
 
 // CORS applies the CORS response headers for an allowlisted Origin
@@ -93,7 +145,7 @@ func CORS(w http.ResponseWriter, r *http.Request) (handled bool) {
 		h.Set("Access-Control-Allow-Credentials", "true")
 		h.Add("Vary", "Origin")
 		if r.Method == http.MethodOptions {
-			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			h.Set("Access-Control-Allow-Headers", "Content-Type")
 			h.Set("Access-Control-Max-Age", "86400")
 			h.Add("Vary", "Access-Control-Request-Method")

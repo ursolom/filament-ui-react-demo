@@ -1,6 +1,9 @@
 /** DEMO-RESOURCE-015 — Timesheets resource descriptor. */
 
-import { TimesheetStatsWidget } from './widgets/TimesheetStatsWidget';
+import {
+  TimesheetStatsWidget,
+  TimesheetStatsQuery,
+} from './widgets/TimesheetStatsWidget';
 import {
   relationFilterOptions,
   num,
@@ -249,6 +252,8 @@ export const TimesheetResource: ResourceDef = {
       name: 'date_range',
       kind: 'filter',
       label: 'Date range',
+      // Server range filter targets the entry date field.
+      attribute: 'date',
       // Custom from/until DatePickers in source; the descriptor has no
       // filter-form schema, so only predicate + indicators are declared.
       // TODO-VERIFY: engine rendering of the date-range filter form.
@@ -297,6 +302,7 @@ export const TimesheetResource: ResourceDef = {
   // query. The computed-but-unshown avgHoursPerDay is not displayed.
 
   headerStats: TimesheetStatsWidget,
+  headerStatsQuery: TimesheetStatsQuery,
 
   recordActions: [
     {

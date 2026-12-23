@@ -14,6 +14,7 @@ import {
 } from '../../../../types';
 import { type ColumnDef } from 'filament-ui-react/components/tables';
 import { type Post } from 'filament-ui-react/state';
+import { postGlobalSearch } from '../meta';
 
 /* ------------------------------------------------------------------ */
 /* DEMO-RESOURCE-006 — Blog / Posts                                    */
@@ -356,21 +357,6 @@ export const PostResource: ResourceDef = {
 
   // §1 global search: title, slug, author.name, postCategory.name;
   // links to the view page.
-  globalSearch: {
-    attributes: (record, ctx) =>
-      [
-        String(record.title ?? ''),
-        String(record.slug ?? ''),
-        ctx.rel('authors', record.authorId, 'name'),
-        ctx.rel('postCategories', record.postCategoryId, 'name'),
-      ].filter(Boolean),
-    // TODO-VERIFY: the original shows Author AND Category details;
-    // the descriptor supports a single detail, so Author wins.
-    detail: (record, ctx) => {
-      const author = ctx.rel('authors', record.authorId, 'name');
-      return author ? { label: 'Author', value: author } : undefined;
-    },
-    target: 'view',
-  },
+  globalSearch: postGlobalSearch,
 };
 

@@ -7,7 +7,10 @@ import {
   expenseRejectAction,
   expenseSubmitAction,
 } from './actions/expense-workflow-actions';
-import { ExpenseStatsWidget } from './widgets/ExpenseStatsWidget';
+import {
+  ExpenseStatsWidget,
+  ExpenseStatsQuery,
+} from './widgets/ExpenseStatsWidget';
 import {
   enumOptions,
   enumBadge,
@@ -390,6 +393,7 @@ export const ExpenseResource: ResourceDef = {
   // ExpenseStats (§6), bound to the filtered query.
 
   headerStats: ExpenseStatsWidget,
+  headerStatsQuery: ExpenseStatsQuery,
 
   recordActions: [
     viewLinkAction('hr/expenses'),

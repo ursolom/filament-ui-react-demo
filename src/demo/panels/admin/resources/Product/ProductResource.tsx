@@ -9,7 +9,10 @@ import {
   productColumns,
   productFilters,
 } from './tables/ProductsTable';
-import { ProductStatsWidget } from './widgets/ProductStatsWidget';
+import {
+  ProductStatsWidget,
+  ProductStatsQuery,
+} from './widgets/ProductStatsWidget';
 import {
   num,
   str,
@@ -18,6 +21,7 @@ import {
   blockedDeleteAction,
 } from '../shared/shop';
 import { type ResourceDef } from '../../../../types';
+import { productGlobalSearch } from '../meta';
 
 /* ------------------------------------------------------------------ */
 /* DEMO-RESOURCE-001 — Shop / Products                                 */
@@ -44,6 +48,7 @@ export const ProductResource: ResourceDef = {
   // ProductStats: bound to the filtered table query, no polling.
 
   headerStats: ProductStatsWidget,
+  headerStatsQuery: ProductStatsQuery,
 
   // Row actions wrapped in one overflow ActionGroup.
   recordActionsGrouped: true,
@@ -165,15 +170,5 @@ export const ProductResource: ResourceDef = {
 
   relationManagers: [commentsRelationManager],
 
-  globalSearch: {
-    attributes: (record, ctx) => [
-      str(record.name),
-      str(record.sku),
-      ctx.rel('brands', record.brandId, 'name'),
-    ],
-    detail: (record, ctx) => {
-      const brand = ctx.rel('brands', record.brandId, 'name');
-      return brand ? { label: 'Brand', value: brand } : undefined;
-    },
-  },
+  globalSearch: productGlobalSearch,
 };

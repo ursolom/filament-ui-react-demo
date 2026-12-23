@@ -51,43 +51,52 @@ func TestVerifyPasswordMalformed(t *testing.T) {
 func TestTokenRoundTrip(t *testing.T) {
 	t.Setenv("AUTH_SECRET", "test-secret")
 	now := time.Now()
-	token := IssueToken("user_1", now.Add(time.Hour))
+	token := IssueToken("user_1", DemoOrganizationID, now.Add(time.Hour))
 	parts := strings.Split(token, ".")
-	if len(parts) != 3 || parts[0] != "user_1" {
+	if len(parts) != 4 || parts[0] != "user_1" || parts[1] != DemoOrganizationID {
 		t.Fatalf("unexpected token shape: %q", token)
 	}
-	id, ok := VerifyToken(token, now)
-	if !ok || id != "user_1" {
-		t.Fatalf("valid token rejected: id=%q ok=%v", id, ok)
+	id, org, ok := VerifyToken(token, now)
+	if !ok || id != "user_1" || org != DemoOrganizationID {
+		t.Fatalf("valid token rejected: id=%q org=%q ok=%v", id, org, ok)
+	}
+	// Legacy pre-tenant token (userId.exp.hmac) still verifies,
+	// with an empty organization resolved from the user record.
+	legacyPayload := "user_1." + parts[2]
+	legacy := legacyPayload + "." + sign(legacyPayload)
+	if id, org, ok := VerifyToken(legacy, now); !ok || id != "user_1" || org != "" {
+		t.Fatalf("legacy token rejected: id=%q org=%q ok=%v", id, org, ok)
 	}
 }
 
 func TestTokenTampering(t *testing.T) {
 	t.Setenv("AUTH_SECRET", "test-secret")
 	now := time.Now()
-	token := IssueToken("user_1", now.Add(time.Hour))
+	token := IssueToken("user_1", DemoOrganizationID, now.Add(time.Hour))
 	parts := strings.Split(token, ".")
 
 	tampered := []string{
 		// Different user, original signature.
-		"user_2." + parts[1] + "." + parts[2],
+		"user_2." + parts[1] + "." + parts[2] + "." + parts[3],
+		// Different organization, original signature.
+		parts[0] + "." + SecondOrganizationID + "." + parts[2] + "." + parts[3],
 		// Extended expiry, original signature.
-		parts[0] + ".9999999999." + parts[2],
+		parts[0] + "." + parts[1] + ".9999999999." + parts[3],
 		// Flipped signature nibble.
-		parts[0] + "." + parts[1] + "." + flipHex(parts[2]),
+		parts[0] + "." + parts[1] + "." + parts[2] + "." + flipHex(parts[3]),
 		// Garbage shapes.
 		"", "user_1", "user_1." + parts[1], token + ".extra",
-		parts[0] + "." + parts[1] + ".nothex",
+		parts[0] + "." + parts[1] + "." + parts[2] + ".nothex",
 	}
 	for _, bad := range tampered {
-		if id, ok := VerifyToken(bad, now); ok {
+		if id, _, ok := VerifyToken(bad, now); ok {
 			t.Fatalf("tampered token %q accepted as %q", bad, id)
 		}
 	}
 
 	// A token signed with another secret must not verify.
 	t.Setenv("AUTH_SECRET", "another-secret")
-	if _, ok := VerifyToken(token, now); ok {
+	if _, _, ok := VerifyToken(token, now); ok {
 		t.Fatal("token verified under a different AUTH_SECRET")
 	}
 }
@@ -102,13 +111,13 @@ func flipHex(s string) string {
 func TestTokenExpiry(t *testing.T) {
 	t.Setenv("AUTH_SECRET", "test-secret")
 	now := time.Now()
-	expired := IssueToken("user_1", now.Add(-time.Minute))
-	if _, ok := VerifyToken(expired, now); ok {
+	expired := IssueToken("user_1", DemoOrganizationID, now.Add(-time.Minute))
+	if _, _, ok := VerifyToken(expired, now); ok {
 		t.Fatal("expired token accepted")
 	}
 	// Boundary: exp == now is already expired.
-	boundary := IssueToken("user_1", now)
-	if _, ok := VerifyToken(boundary, now); ok {
+	boundary := IssueToken("user_1", DemoOrganizationID, now)
+	if _, _, ok := VerifyToken(boundary, now); ok {
 		t.Fatal("token accepted at its expiry instant")
 	}
 }
@@ -183,7 +192,7 @@ func TestSessionCookieAttributes(t *testing.T) {
 
 	// Remember me: persistent 7-day cookie.
 	rec := httptest.NewRecorder()
-	SetSessionCookie(rec, req, "user_1", true)
+	SetSessionCookie(rec, req, "user_1", DemoOrganizationID, true)
 	cookie := findCookie(t, rec)
 	if !cookie.HttpOnly || cookie.Path != "/" || cookie.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("cookie attributes wrong: %+v", cookie)
@@ -191,18 +200,18 @@ func TestSessionCookieAttributes(t *testing.T) {
 	if cookie.MaxAge != 7*24*60*60 {
 		t.Fatalf("remember MaxAge = %d, want %d", cookie.MaxAge, 7*24*60*60)
 	}
-	if _, ok := VerifyToken(cookie.Value, time.Now()); !ok {
+	if _, _, ok := VerifyToken(cookie.Value, time.Now()); !ok {
 		t.Fatal("remember cookie token does not verify")
 	}
 
 	// No remember: browser-session cookie (no MaxAge), token still valid.
 	rec = httptest.NewRecorder()
-	SetSessionCookie(rec, req, "user_1", false)
+	SetSessionCookie(rec, req, "user_1", DemoOrganizationID, false)
 	cookie = findCookie(t, rec)
 	if cookie.MaxAge != 0 {
 		t.Fatalf("session cookie MaxAge = %d, want 0", cookie.MaxAge)
 	}
-	if _, ok := VerifyToken(cookie.Value, time.Now()); !ok {
+	if _, _, ok := VerifyToken(cookie.Value, time.Now()); !ok {
 		t.Fatal("session cookie token does not verify")
 	}
 
@@ -242,10 +251,10 @@ func BenchmarkVerifyPassword(b *testing.B) {
 func BenchmarkVerifyToken(b *testing.B) {
 	b.Setenv("AUTH_SECRET", "bench-secret")
 	now := time.Now()
-	token := IssueToken("user_1", now.Add(time.Hour))
+	token := IssueToken("user_1", DemoOrganizationID, now.Add(time.Hour))
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, ok := VerifyToken(token, now); !ok {
+		if _, _, ok := VerifyToken(token, now); !ok {
 			b.Fatal("valid token rejected")
 		}
 	}
@@ -261,7 +270,7 @@ func TestSessionCookieCrossOrigin(t *testing.T) {
 	req.Header.Set("Origin", "https://app.example.com")
 	req.Header.Set("X-Forwarded-Proto", "https")
 	rec := httptest.NewRecorder()
-	SetSessionCookie(rec, req, "user_1", true)
+	SetSessionCookie(rec, req, "user_1", DemoOrganizationID, true)
 	cookie := findCookie(t, rec)
 	if cookie.SameSite != http.SameSiteNoneMode || !cookie.Secure {
 		t.Fatalf("cross-origin cookie attrs wrong: %+v", cookie)
@@ -272,7 +281,7 @@ func TestSessionCookieCrossOrigin(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "http://api.example.com/api/auth/login", nil)
 	req.Header.Set("Origin", "https://app.example.com")
 	rec = httptest.NewRecorder()
-	SetSessionCookie(rec, req, "user_1", true)
+	SetSessionCookie(rec, req, "user_1", DemoOrganizationID, true)
 	cookie = findCookie(t, rec)
 	if cookie.SameSite != http.SameSiteLaxMode || cookie.Secure {
 		t.Fatalf("http cross-origin cookie attrs wrong: %+v", cookie)
@@ -283,7 +292,7 @@ func TestSessionCookieCrossOrigin(t *testing.T) {
 	req.Header.Set("Origin", "https://evil.example.com")
 	req.Header.Set("X-Forwarded-Proto", "https")
 	rec = httptest.NewRecorder()
-	SetSessionCookie(rec, req, "user_1", true)
+	SetSessionCookie(rec, req, "user_1", DemoOrganizationID, true)
 	cookie = findCookie(t, rec)
 	if cookie.SameSite != http.SameSiteLaxMode || !cookie.Secure {
 		t.Fatalf("unlisted-origin cookie attrs wrong: %+v", cookie)

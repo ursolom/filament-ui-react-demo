@@ -1,21 +1,21 @@
 /** ListRecords / ManageRecords page template for a resource descriptor.
  *
- * Data: the list is server-driven (useServerList) — one request per
- * page/search/filter/sort change at exactly the UI page size
- * (default 10), DTO fields only, relation labels included in each
- * row. The package DataTable has no server mode yet, so in server
- * mode it renders the single fetched page with paginated={false}
- * and the demo renders the Pagination footer from the response
- * metadata; its client pipeline is neutralised (filters already
- * applied server-side, search reported via onQueryChange). When
- * the API is unreachable the local seed store renders client-side
- * exactly as before. ManageRecords keeps the client table (modal
- * edit needs full records) but still fetches only one page.
+ * Data: the package DataTable's official server mode (dataSource)
+ * — one request per page/search/filter/sort change at exactly the
+ * UI page size (default 10), DTO fields only, relation labels
+ * included in each row, internal pagination from the returned
+ * total. The first API failure flips the table to the local seed
+ * store client-side (offline/static fallback, no error banner);
+ * ManageRecords is always client-side (modal edit needs full
+ * records). Header stats come from the stats endpoint under the
+ * current query when the resource defines headerStatsQuery, with
+ * the local headerStats widget as fallback.
  */
 
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { type ActionDef } from 'filament-ui-react/components/actions';
@@ -23,7 +23,6 @@ import {
   ListRecordsPage,
   ManageRecordsPage,
 } from 'filament-ui-react/components/panels';
-import { Pagination } from 'filament-ui-react/components/primitives';
 import {
   DataTable,
   applyFilters,
@@ -35,14 +34,22 @@ import {
   getPathValue,
 } from 'filament-ui-react/components/tables';
 import { RELATIONSHIPS } from 'filament-ui-react/state';
-import { useServerList } from '../hooks/useServerList';
 import {
+  DEFAULT_PER_PAGE,
   PAGE_SIZE_OPTIONS,
+  fetchCollectionStats,
+  fetchListPage,
   fetchOptions,
+  includeFor,
   labelFieldFor,
+  listFieldsFor,
+  mapTableQuery,
   type SelectOption,
 } from '../lib/data-api';
-import { StatsOverviewWidget } from 'filament-ui-react/components/widgets';
+import {
+  StatsOverviewWidget,
+  type StatDef,
+} from 'filament-ui-react/components/widgets';
 import { useSimulatedLoading } from '../lib/latency';
 import {
   BLOCKED_DELETE_MESSAGE,
@@ -121,21 +128,66 @@ function ResourceListPageInner({
           )
       : def.columns(ctx);
   const activeTabDef = def.tabs?.find((t) => t.id === activeTab);
-  const server = useServerList({
-    collection: def.collection,
-    columns: columnsRaw,
-    filterDefs: filters,
-    recordTitleField: def.recordTitleField,
-    extraFilters: activeTabDef?.serverFilter,
-    defaultSort: def.defaultSort,
-  });
-  const serverMode = server.page !== null && def.archetype !== 'manage';
-  // DTO rows merged over the local record so row actions that read
-  // non-DTO fields keep working; DTO/label values win for display.
-  const serverRows: DemoRecord[] = (server.page?.data ?? []).map((dto) => ({
-    ...(ctx.get(def.collection, dto.id) ?? {}),
-    ...dto,
-  }));
+  // Server probe: assume the API is there (except manage, always
+  // client); the first failed page fetch flips to client mode.
+  const [serverAvailable, setServerAvailable] = useState(
+    def.archetype !== 'manage',
+  );
+  // Local store mutations (row/bulk actions) refetch the server
+  // page + header stats so DTO rows do not go stale.
+  const [reloadTick, setReloadTick] = useState(0);
+  const firstState = useRef(true);
+  useEffect(() => {
+    if (firstState.current) {
+      firstState.current = false;
+      return;
+    }
+    setReloadTick((tick) => tick + 1);
+  }, [ctx.state]);
+
+  const dataSource = serverAvailable
+    ? async (tableQuery: TableQueryState & { signal: AbortSignal }) => {
+        const mapped = mapTableQuery(def.collection, tableQuery, filters);
+        const page = await fetchListPage(
+          def.collection,
+          {
+            page: tableQuery.page,
+            // pageSizeOptions never offers 'all'; cap at the API max.
+            perPage: tableQuery.perPage === 'all' ? 100 : tableQuery.perPage,
+            search: mapped.search,
+            sort: mapped.sort,
+            dir: mapped.dir,
+            filters: { ...mapped.filters, ...activeTabDef?.serverFilter },
+            include: includeFor(def.collection),
+            fields: listFieldsFor(
+              def.collection,
+              columnsRaw,
+              def.recordTitleField,
+            ),
+          },
+          tableQuery.signal,
+        );
+        if (!page) {
+          if (tableQuery.signal.aborted) {
+            throw new Error('aborted');
+          }
+          // Offline/static/unauthenticated: fall back to the local
+          // store instead of the table's error + Retry banner.
+          setServerAvailable(false);
+          return { records: [], total: 0 };
+        }
+        return {
+          // DTO rows merged over the local record so row actions
+          // that read non-DTO fields keep working; DTO/label
+          // values win for display.
+          records: page.data.map((dto) => ({
+            ...(ctx.get(def.collection, dto.id) ?? {}),
+            ...dto,
+          })),
+          total: page.total,
+        };
+      }
+    : undefined;
   // Relation filter options from the async options endpoint
   // (limit=50), replacing ctx.all() dumps; local options show
   // until the response lands.
@@ -163,6 +215,36 @@ function ResourceListPageInner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [def.collection]);
 
+  // Filter defs as the table/badge/stats pipelines consume them:
+  // relation options from the options endpoint, and trashed fixed
+  // to demo records (the package predicate reads `deleted_at`;
+  // records carry `deletedAt`) with the Filament default scope
+  // "without trashed" as its default value.
+  const adaptedFilters: FilterDef<DemoRecord>[] | undefined = filters?.map(
+    (filter) => ({
+      ...filter,
+      options: relationOptions[filter.name] ?? filter.options,
+      ...(filter.kind === 'trashed'
+        ? {
+            defaultValue: filter.defaultValue ?? 'without',
+            apply: (record: DemoRecord, value: unknown) => {
+              const trashed = Boolean(record.deletedAt);
+              return value === 'with' || value === true
+                ? true
+                : value === 'only' || value === false
+                  ? trashed
+                  : !trashed;
+            },
+          }
+        : {}),
+    }),
+  );
+  const defaultFilterState = Object.fromEntries(
+    (adaptedFilters ?? [])
+      .filter((filter) => filter.defaultValue !== undefined)
+      .map((filter) => [filter.name, filter.defaultValue]),
+  );
+
   // Tab badges count the currently filtered results (table filters +
   // search + per-column search, before the tab's own predicate), so a
   // badge always equals the row count its tab would show. Mirrors the
@@ -171,8 +253,11 @@ function ResourceListPageInner({
   const tabBadges = useMemo(() => {
     if (!def.tabs?.length) return undefined;
     let rows = baseRecords;
-    if (filters?.length) {
-      rows = applyFilters(rows, filters, query?.filters ?? {});
+    if (adaptedFilters?.length) {
+      rows = applyFilters(rows, adaptedFilters, {
+        ...defaultFilterState,
+        ...query?.filters,
+      });
     }
     const leaves = (columns: ColumnDef<DemoRecord>[]): ColumnDef<DemoRecord>[] =>
       columns.flatMap((column) =>
@@ -224,7 +309,7 @@ function ResourceListPageInner({
   const filteredForStats = useMemo(() => {
     if (!query) return records.filter((r) => !r.deletedAt);
     let rows = records;
-    if (filters?.length) rows = applyFilters(rows, filters, query.filters);
+    if (adaptedFilters?.length) rows = applyFilters(rows, adaptedFilters, query.filters);
     if (query.search) {
       const term = query.search.toLowerCase();
       const searchable = def
@@ -240,6 +325,94 @@ function ResourceListPageInner({
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [records, query, def]);
+
+  // Header stats from the stats endpoint under the current
+  // search/filters/tab (debounced, aborted on change); null =
+  // unavailable, render the local headerStats widget instead.
+  const [serverStats, setServerStats] = useState<StatDef[] | null>(null);
+  const statsQueryKey = JSON.stringify([
+    query?.search ?? '',
+    query?.columnSearch ?? {},
+    query?.filters ?? {},
+    activeTab ?? '',
+  ]);
+  useEffect(() => {
+    const spec = def.headerStatsQuery;
+    if (!spec || !serverAvailable) {
+      setServerStats(null);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      const mapped = mapTableQuery(
+        def.collection,
+        query ?? {
+          search: '',
+          columnSearch: {},
+          filters: {},
+          sortDirection: 'asc',
+          page: 1,
+          perPage: DEFAULT_PER_PAGE,
+        },
+        filters,
+      );
+      const currentFilters = {
+        ...mapped.filters,
+        ...activeTabDef?.serverFilter,
+      };
+      const extras = (spec.extra ?? []).map((extra) => {
+        const merge =
+          typeof extra.filters === 'function'
+            ? extra.filters(currentFilters)
+            : (extra.filters ?? {});
+        return { extra, merge };
+      });
+      Promise.all([
+        fetchCollectionStats(
+          def.collection,
+          {
+            search: mapped.search,
+            filters: currentFilters,
+            agg: spec.agg,
+            groupBy: spec.groupBy,
+          },
+          controller.signal,
+        ),
+        ...extras.map(({ extra, merge }) =>
+          merge === null
+            ? Promise.resolve(null)
+            : fetchCollectionStats(
+                def.collection,
+                {
+                  search: mapped.search,
+                  filters: { ...currentFilters, ...merge },
+                  agg: extra.agg,
+                  groupBy: extra.groupBy,
+                },
+                controller.signal,
+              ),
+        ),
+      ]).then(([main, ...extraResults]) => {
+        if (controller.signal.aborted) return;
+        if (!main) {
+          setServerStats(null);
+          return;
+        }
+        const byKey: Record<string, typeof main | null> = {};
+        extras.forEach(({ extra }, index) => {
+          byKey[extra.key] = extraResults[index] ?? null;
+        });
+        setServerStats(spec.fromStats(main, byKey));
+      });
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+    // statsQueryKey is the value form of search/filters/tab;
+    // reloadTick refetches after local mutations.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [def, serverAvailable, statsQueryKey, reloadTick]);
 
   const headerActions: ActionDef<DemoRecord>[] = [
     ...importExportActions(def, ctx),
@@ -271,21 +444,15 @@ function ResourceListPageInner({
           defaultBulkActions(def, ctx)
         );
 
-  // In server mode the client pipeline must not re-filter/re-search
-  // the single fetched page: search is reported to the server via
-  // onQueryChange (searchable flags stripped, search box kept via
-  // `searchable`), filters pass through (already applied), and
-  // relation columns read the DTO label (projectName) instead of
-  // resolving through a locally-held related collection.
+  // Relation columns read the DTO label (projectName) in server
+  // mode, falling back to the local relation resolver client-side.
+  // Search/filter flags stay intact: in dataSource mode the
+  // package skips its client pipeline and reports the query.
   const adaptColumns = (cols: ColumnDef<DemoRecord>[]): ColumnDef<DemoRecord>[] =>
     cols.map((column) => {
       const labelField = labelFieldFor(def.collection, column.name);
       return {
         ...column,
-        searchable: serverMode ? false : column.searchable,
-        individuallySearchable: serverMode
-          ? false
-          : column.individuallySearchable,
         columns: column.columns ? adaptColumns(column.columns) : column.columns,
         getState: labelField
           ? (record: DemoRecord) =>
@@ -295,21 +462,23 @@ function ResourceListPageInner({
           : column.getState,
       };
     });
-  const adaptFilters = (
-    defs: FilterDef<DemoRecord>[] | undefined,
-  ): FilterDef<DemoRecord>[] | undefined =>
-    defs?.map((filter) => ({
-      ...filter,
-      options: relationOptions[filter.name] ?? filter.options,
-      apply: serverMode ? () => true : filter.apply,
-    }));
 
   const tableProps = {
-    isLoading: tableLoading || (server.loading && !server.page),
-    records: tableLoading ? [] : serverMode ? serverRows : records,
+    isLoading: tableLoading,
+    // Client mode renders the local store; server mode ignores
+    // records (dataSource pages drive the table + pagination).
+    records: tableLoading || serverAvailable ? [] : records,
+    dataSource,
+    // Tab switches and local mutations refetch the current query.
+    reloadKey: `${activeTab ?? ''}:${reloadTick}`,
+    // Preserves search/filters/sort/page across the server->client
+    // fallback remount below (read once on mount).
+    initialQuery: query ? { ...query, page: 1 } : undefined,
+    pageSizeOptions: [...PAGE_SIZE_OPTIONS],
+    defaultPerPage: DEFAULT_PER_PAGE,
     searchable: columnsRaw.some((c) => c.searchable) || undefined,
     columns: adaptColumns(columnsRaw),
-    filters: adaptFilters(filters),
+    filters: adaptedFilters,
     // Official Products table: FiltersLayout::AboveContentCollapsible
     // (full-width query-builder panel above the content). The resource
     // def still says 'dropdown', so the layout is corrected here.
@@ -355,12 +524,14 @@ function ResourceListPageInner({
     },
     onQueryChange: (next: TableQueryState) => {
       setQuery(next);
-      server.onQueryChange(next);
     },
   };
 
-  const headerWidgets = def.headerStats ? (
-    <StatsOverviewWidget stats={def.headerStats(filteredForStats, ctx)} />
+  const headerStatDefs =
+    serverStats ??
+    (def.headerStats ? def.headerStats(filteredForStats, ctx) : undefined);
+  const headerWidgets = headerStatDefs ? (
+    <StatsOverviewWidget stats={headerStatDefs} />
   ) : undefined;
 
   if (def.archetype === 'manage') {
@@ -467,25 +638,15 @@ function ResourceListPageInner({
       }))}
       activeTabId={activeTab}
       onTabChange={setActiveTab}
-      table={serverMode ? undefined : tableProps}
       tableSlot={
-        serverMode && server.page ? (
-          <>
-            <DataTable<DemoRecord> {...tableProps} paginated={false} />
-            <div className="fi-ta-pagination-ctn">
-              <Pagination
-                page={server.page.page}
-                pageCount={Math.max(1, server.page.totalPages)}
-                total={server.page.total}
-                perPage={server.perPage}
-                pageOptions={[...PAGE_SIZE_OPTIONS]}
-                loading={server.loading}
-                onPageChange={server.setPage}
-                onPerPageChange={server.setPerPage}
-              />
-            </div>
-          </>
-        ) : undefined
+        // Keyed by mode + tab: the server->client fallback and
+        // tab switches remount the table (initialQuery carries
+        // search/filters/sort over, page resets to 1) instead of
+        // showing the dataSource error state or a stale page.
+        <DataTable<DemoRecord>
+          key={`${serverAvailable ? 'server' : 'client'}:${activeTab ?? ''}`}
+          {...tableProps}
+        />
       }
     />
   );
