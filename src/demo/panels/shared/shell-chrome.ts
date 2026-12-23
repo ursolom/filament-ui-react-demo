@@ -19,6 +19,7 @@ import {
   navBadges,
   sessionUser,
 } from 'filament-ui-react/state';
+import { BRAND_NAME } from '../../branding';
 import { type DemoCtx } from '../../types';
 import { API_BASE, fetchSearch } from '../../lib/data-api';
 import {
@@ -158,6 +159,9 @@ export function adminPanelWithBadges(
   };
   return {
     ...adminPanelLayout,
+    // Our branding, not the package's "Filament Demo" default
+    // (sr-only brand text; the visible mark is in demo.css).
+    brandName: BRAND_NAME,
     // Demo panel config opt-in only (Filament AdminPanelProvider:
     // globalSearchKeyBindings(['command+k', 'ctrl+k']) +
     // globalSearchFieldKeyBindingSuffix()). Production default in

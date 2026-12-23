@@ -5,6 +5,7 @@ import { type Navigate } from 'filament-ui-react/layout';
 import { sessionUser } from 'filament-ui-react/state';
 import { type DemoCtx } from '../types';
 import { AuthShell } from './AuthShell';
+import { BrandLogo } from '../branding';
 
 export function EmailVerificationRoute({
   ctx,
@@ -17,7 +18,7 @@ export function EmailVerificationRoute({
   return (
     <AuthShell variant="production">
       <EmailVerificationPromptPage
-        logo={<span className="fi-demo-auth-logo">filament</span>}
+        logo={<span className="fi-demo-auth-logo"><BrandLogo /></span>}
         email={user?.email}
         onResend={() =>
           ctx.toast({ title: 'Verification link sent', status: 'success' })

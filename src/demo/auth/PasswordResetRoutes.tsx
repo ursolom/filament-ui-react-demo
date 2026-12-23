@@ -7,6 +7,7 @@ import {
 } from 'filament-ui-react/components/panels';
 import { type Navigate } from 'filament-ui-react/layout';
 import { AuthShell } from './AuthShell';
+import { BrandLogo } from '../branding';
 
 export function RequestPasswordResetRoute({
   panel = 'app',
@@ -18,7 +19,7 @@ export function RequestPasswordResetRoute({
   return (
     <AuthShell variant={panel === 'admin' ? 'demo' : 'production'}>
       <RequestPasswordResetPage
-        logo={<span className="fi-demo-auth-logo">filament</span>}
+        logo={<span className="fi-demo-auth-logo"><BrandLogo /></span>}
         loginUrl={panel === 'admin' ? '/admin/login' : '/app/login'}
         sent={sent}
         error={error}
@@ -49,7 +50,7 @@ export function ResetPasswordRoute({
   return (
     <AuthShell variant={panel === 'admin' ? 'demo' : 'production'}>
       <ResetPasswordPage
-        logo={<span className="fi-demo-auth-logo">filament</span>}
+        logo={<span className="fi-demo-auth-logo"><BrandLogo /></span>}
         loginUrl={loginUrl}
         error={error}
         onSubmit={(values) => {

@@ -21,13 +21,12 @@ import {
 } from 'react';
 
 /**
- * Skeleton shown while a route chunk loads. Inside the shell it is
- * just the content region (the real sidebar/header stay mounted);
- * `shell` is for the very first paint before the shell chunk has
- * arrived, where it mirrors the shell layout (sidebar + heading +
- * card) so the page never starts as a blank or shapeless main.
+ * Skeleton shown while a route chunk loads. Always just the
+ * content region: the shell (sidebar + layout) server-renders on
+ * first paint and stays mounted across navigations, so there is
+ * no full-page loading state anywhere in the demo.
  */
-export function RouteFallback({ shell = false }: { shell?: boolean }) {
+export function RouteFallback() {
   const bar = (width: string, height = '1rem') => (
     <span
       data-testid="page-skeleton-bar"
@@ -88,17 +87,6 @@ export function RouteFallback({ shell = false }: { shell?: boolean }) {
         boxSizing: 'border-box',
       }}
     >
-      {shell ? (
-        <div aria-hidden="true" className="fi-demo-shell-skeleton-sidebar">
-          {bar('55%', '1.75rem')}
-          {bar('100%', '2.25rem')}
-          {bar('80%')}
-          {bar('65%')}
-          {bar('75%')}
-          {bar('60%')}
-          {bar('70%')}
-        </div>
-      ) : null}
       {content}
     </div>
   );
@@ -186,8 +174,7 @@ export function LazyRoute({
 }: {
   resetKey: string;
   children: ReactNode;
-  /** Defaults to the content-region skeleton; pass the shell
-      variant only before the shell itself has mounted. */
+  /** Defaults to the content-region skeleton. */
   fallback?: ReactNode;
 }) {
   return (

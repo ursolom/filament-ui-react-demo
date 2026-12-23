@@ -23,27 +23,16 @@ import { ensureDemoUser, type AuthUser } from './auth/auth-session';
 import { useDemoCtx } from './hooks/useDemoCtx';
 import { fetchCounts } from './lib/data-api';
 import { loadRouteData } from './lib/route-data';
-import { LazyRoute, lazyNamed } from './components/lazy-route';
+import { AdminPanel } from './panels/admin/AdminPanel';
+import { AppPanel } from './panels/app/AppPanel';
 import { applyThemeVariant } from 'filament-ui-react/tokens';
 import { type DemoCtx } from './types';
 
-// Panels are separate chunks: an /admin visit never downloads the
-// app panel (auth/tenancy routes) and vice versa. Each panel then
-// lazy-loads its own routes (dashboards, resources, auth pages).
-const AdminPanel = lazyNamed<{
-  ctx: DemoCtx;
-  pathname: string;
-  navigate: Navigate;
-  notice: ReactNode;
-  serverBadges?: Record<string, number> | null;
-}>(() => import('./panels/admin/AdminPanel'), 'AdminPanel');
-
-const AppPanel = lazyNamed<{
-  ctx: DemoCtx;
-  pathname: string;
-  navigate: Navigate;
-  notice: ReactNode;
-}>(() => import('./panels/app/AppPanel'), 'AppPanel');
+// Panels mount directly (not lazy chunks): the shell — sidebar,
+// header, footer — is part of the server-rendered first paint.
+// Code splitting lives one level down, where each panel lazy-loads
+// its routes (dashboards, resources, auth pages) behind
+// content-region skeletons inside the mounted shell.
 
 /** Go API origin; empty = same origin (mirrors src/state/apiSync.ts). */
 const API_BASE =
@@ -188,20 +177,16 @@ export function DemoApp({
 
   if (pathname === '/app' || pathname.startsWith('/app/')) {
     return (
-      <LazyRoute resetKey={pathname}>
-        <AppPanel ctx={ctx} pathname={pathname} navigate={navigate} notice={notice} />
-      </LazyRoute>
+      <AppPanel ctx={ctx} pathname={pathname} navigate={navigate} notice={notice} />
     );
   }
   return (
-    <LazyRoute resetKey={pathname}>
-      <AdminPanel
-        ctx={ctx}
-        pathname={pathname}
-        navigate={navigate}
-        notice={notice}
-        serverBadges={serverBadges}
-      />
-    </LazyRoute>
+    <AdminPanel
+      ctx={ctx}
+      pathname={pathname}
+      navigate={navigate}
+      notice={notice}
+      serverBadges={serverBadges}
+    />
   );
 }
