@@ -9,20 +9,18 @@ import { useEffect, useState } from 'react';
 import type { CollectionName } from 'filament-ui-react/state';
 import {
   DEFAULT_PER_PAGE,
-  fetchOptions,
   fetchRelationPage,
   includeFor,
   listFieldsFor,
-  type SelectOption,
 } from '../lib/data-api';
 import { useSimulatedLoading } from '../lib/latency';
 import {
-  BLOCKED_DELETE_MESSAGE,
   type DemoCtx,
   type DemoRecord,
   type RelationManagerDef,
 } from '../types';
 import {
+  blockedDelete,
   blockedDeleteBulk,
   dedupeActions,
   singularize,
@@ -60,12 +58,13 @@ export function RelationManagerNode({
   // display; the manager table itself stays client-paginated over
   // the local store until the package table gains a server mode.
   const [serverRows, setServerRows] = useState<DemoRecord[] | null>(null);
-  const [associateOptions, setAssociateOptions] = useState<
-    SelectOption[] | null
-  >(null);
+  // Refetch after local mutations so DTO labels/rows do not go
+  // stale inside an open manager.
+  const stateTick = ctx.state;
   useEffect(() => {
     if (!parentCollection) return;
     const controller = new AbortController();
+    const timer = setTimeout(() => {
     fetchRelationPage(
       parentCollection,
       parent.id,
@@ -82,24 +81,28 @@ export function RelationManagerNode({
       },
       controller.signal,
     ).then((page) => {
-      if (!controller.signal.aborted && page) setServerRows(page.data);
-    });
-    if (manager.associate) {
-      fetchOptions(manager.collection, '', undefined, 50).then((options) => {
-        if (!controller.signal.aborted && options.length) {
-          setAssociateOptions(options);
-        }
+        if (!controller.signal.aborted && page) setServerRows(page.data);
       });
-    }
-    return () => controller.abort();
-    // One scoped fetch per manager open.
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+    // Scoped fetch per manager open + after mutations.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parentCollection, parent.id, manager.collection]);
+  }, [parentCollection, parent.id, manager.collection, stateTick]);
+  // Union: server rows the local store has not merged yet (other
+  // tenants, freshly created) must still appear.
   const rows = serverRows
-    ? localRows.map((row) => ({
-        ...row,
-        ...(serverRows.find((dto) => dto.id === row.id) ?? {}),
-      }))
+    ? [
+        ...localRows.map((row) => ({
+          ...row,
+          ...(serverRows.find((dto) => dto.id === row.id) ?? {}),
+        })),
+        ...serverRows.filter(
+          (dto) => !localRows.some((row) => row.id === dto.id),
+        ),
+      ]
     : localRows;
   const formFields = manager.form ? allFields(manager.form) : [];
   const modalForm = manager.form
@@ -126,6 +129,12 @@ export function RelationManagerNode({
   const readOnly = manager.readOnly;
   return (
     <RelationManager<DemoRecord>
+      canAssociate={
+        !readOnly && Boolean(manager.associate) && manager.canAssociate !== false
+      }
+      canDetach={
+        !readOnly && Boolean(manager.detach) && manager.canDetach !== false
+      }
       relationship={manager.relationship}
       title={manager.title}
       icon={manager.icon}
@@ -189,18 +198,16 @@ export function RelationManagerNode({
             }
       }
       onDelete={({ record }) => {
-        if (!record) return;
-        if (manager.canDelete === false) {
-          ctx.toast({ title: BLOCKED_DELETE_MESSAGE, status: 'warning' });
-          return;
-        }
-        ctx.store.remove(manager.collection, record.id);
+        if (record) ctx.store.remove(manager.collection, record.id);
       }}
       associateLabel={manager.associate?.label}
       detachLabel={manager.detach?.label}
       associateOptions={
+        // Manager-owned options: the generic options endpoint
+        // cannot compute labels (addresses) or exclude attached
+        // records, and replaced the correct list with raw ids.
         manager.associate
-          ? (associateOptions ?? manager.associate.options(ctx, parent))
+          ? manager.associate.options(ctx, parent)
           : undefined
       }
       onAssociate={
@@ -223,9 +230,16 @@ export function RelationManagerNode({
       canCreate={!readOnly && manager.canCreate !== false}
       canEdit={!readOnly && manager.canEdit !== false}
       canView={manager.canView ?? Boolean(manager.infolist)}
-      canDelete={!readOnly && manager.canDelete !== false ? true : manager.canDelete === false}
+      // Package default delete only for real deletes; blocked
+      // deletes are injected below (warning only, no "Deleted"
+      // success toast) and read-only managers get no delete at all.
+      canDelete={!readOnly && manager.canDelete !== false}
       table={{
         isLoading: tableLoading,
+        emptyState: {
+          heading: `No ${manager.title.toLowerCase()}`,
+          description: `There are no ${manager.title.toLowerCase()} to display.`,
+        },
         records: tableLoading ? [] : rows,
         columns: manager.columns(ctx, parent),
         filters: manager.filters?.(ctx, parent),
@@ -239,9 +253,12 @@ export function RelationManagerNode({
         headerActions: (manager.headerActions ?? []).map((a) =>
           toActionDef(a, ctx),
         ),
-        recordActions: dedupeActions(
-          (manager.recordActions ?? []).map((a) => toActionDef(a, ctx))
-        ),
+        recordActions: dedupeActions([
+          ...(manager.recordActions ?? []).map((a) => toActionDef(a, ctx)),
+          ...(!readOnly && manager.canDelete === false
+            ? [blockedDelete(ctx)]
+            : []),
+        ]),
         bulkActions: dedupeActions([
           ...(manager.bulkActions ?? []).map((a) =>
             toActionDef(a, ctx, { bulk: true }),
@@ -265,6 +282,9 @@ export function RelationManagerNode({
             [column]: value,
           } as never);
         },
+        // Embedded manager tables do not own the URL query.
+        syncQueryToUrl: false,
+        totalSelectableRecords: rows.length,
       }}
     />
   );

@@ -14,14 +14,15 @@ package api
 //
 // Like every data endpoint this requires the session cookie
 // (Dispatch, which also enforces the CSRF origin check), and the
-// signature is scoped to the caller's tenant: the signed folder
-// is <base>/<organization>[/<requested subfolder>] and the signed
+// signature is scoped to the caller's tenant: the signed
+// asset_folder is <base>/<organization>[/<requested subfolder>]
+// (dynamic-folder mode; public_id prefixed with it) and the signed
 // public_id is derived from organization + user + the client's
 // uploadId, so a signature can only ever write that one asset in
 // that tenant's folder, in the signed formats, for one hour.
 // Re-signing the same uploadId (chunk retry after an expired
 // signature, resumable session after a reload) returns the same
-// folder/public_id, which is what makes those retries idempotent
+// asset_folder/public_id, which is what makes those retries idempotent
 // (overwrite is signed on for exactly that reason; it can only
 // overwrite the caller's own derived asset).
 //
@@ -151,7 +152,11 @@ func cloudinaryConfigFromEnv() (cloudinaryConfig, bool) {
 	cfg := cloudinaryConfig{
 		cloudName: strings.TrimSpace(os.Getenv("CLOUDINARY_CLOUD_NAME")),
 		apiKey:    strings.TrimSpace(os.Getenv("CLOUDINARY_API_KEY")),
-		apiSecret: os.Getenv("CLOUDINARY_API_SECRET"),
+		// Trimmed like the other credentials: a trailing
+		// newline/space from a dashboard env paste would
+		// otherwise break every signature (Invalid Signature)
+		// with no hint why.
+		apiSecret: strings.TrimSpace(os.Getenv("CLOUDINARY_API_SECRET")),
 		folder:    strings.Trim(strings.TrimSpace(os.Getenv("CLOUDINARY_UPLOAD_FOLDER")), "/"),
 		preset:    strings.TrimSpace(os.Getenv("CLOUDINARY_UPLOAD_PRESET")),
 	}
@@ -459,15 +464,23 @@ func cloudinarySign(w http.ResponseWriter, r *http.Request) {
 	timestamp := now.Unix()
 	params := map[string]string{
 		"allowed_formats": cloudinaryAllowedFormats(resourceType),
-		"folder":          folder,
-		"invalidate":      "true",
-		"overwrite":       "true",
-		"public_id":       cloudinaryPublicID(org, user, req.UploadID),
-		"tags":            strings.Join(tags, ","),
-		"timestamp":       strconv.FormatInt(timestamp, 10),
-		"type":            deliveryType,
-		"unique_filename": "false",
-		"use_filename":    "false",
+		// asset_folder, not folder: new Cloudinary product
+		// environments use dynamic folder mode, where folder
+		// is deprecated/ignored for placement. The prefix
+		// flag keeps public_id = <folder>/<public_id> like
+		// fixed-folder mode did; on a legacy fixed-folder
+		// account both params are ignored and the unique
+		// derived public_id still lands safely.
+		"asset_folder":                         folder,
+		"use_asset_folder_as_public_id_prefix": "true",
+		"invalidate":                           "true",
+		"overwrite":                            "true",
+		"public_id":                            cloudinaryPublicID(org, user, req.UploadID),
+		"tags":                                 strings.Join(tags, ","),
+		"timestamp":                            strconv.FormatInt(timestamp, 10),
+		"type":                                 deliveryType,
+		"unique_filename":                      "false",
+		"use_filename":                         "false",
 	}
 	if cfg.preset != "" {
 		params["upload_preset"] = cfg.preset

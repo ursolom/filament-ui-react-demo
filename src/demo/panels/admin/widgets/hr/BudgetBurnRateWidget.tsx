@@ -3,10 +3,17 @@
 import { LineChartWidget } from 'filament-ui-react/components/widgets';
 import { monthLabels } from '../../../../lib/metrics';
 
-export function BudgetBurnRateWidget({ budget, spent }: { budget: number; spent: number }) {
+export function BudgetBurnRateWidget({
+  budget,
+  cumulativeExpenses,
+}: {
+  budget: number;
+  cumulativeExpenses: number[];
+}) {
   return (
     <LineChartWidget
       heading="Budget Burn Rate"
+      options={{ legendPosition: 'bottom' }}
       data={{
         labels: monthLabels(),
         datasets: [
@@ -21,9 +28,7 @@ export function BudgetBurnRateWidget({ budget, spent }: { budget: number; spent:
           {
             label: 'Cumulative Expenses',
             color: 'danger',
-            data: monthLabels().map((_, i) =>
-              Math.round((spent / 12) * (i + 1)),
-            ),
+            data: cumulativeExpenses,
             fill: true,
           },
         ],

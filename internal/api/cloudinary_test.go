@@ -77,9 +77,10 @@ func TestCloudinarySignIssuesTenantScopedSignature(t *testing.T) {
 		t.Fatal("response leaked the API secret")
 	}
 	params := body["params"].(map[string]any)
-	// Tenant-scoped folder: base/<org>/<requested subfolder>.
-	if params["folder"] != "filament-ui-react-demo/team_1/products" {
-		t.Fatalf("folder=%v", params["folder"])
+	// Tenant-scoped asset_folder: base/<org>/<requested subfolder>
+	// (dynamic-folder mode), prefixed into the public_id.
+	if params["asset_folder"] != "filament-ui-react-demo/team_1/products" {
+		t.Fatalf("folder=%v", params["asset_folder"])
 	}
 	if params["type"] != "upload" || params["overwrite"] != "true" ||
 		!strings.Contains(params["allowed_formats"].(string), "png") ||
@@ -113,7 +114,7 @@ func TestCloudinarySignIssuesTenantScopedSignature(t *testing.T) {
 		t.Fatalf("globex sign: %d %s", rec.Code, rec.Body)
 	}
 	other := decode(t, rec)["params"].(map[string]any)
-	if other["folder"] != "filament-ui-react-demo/team_2/products" ||
+	if other["asset_folder"] != "filament-ui-react-demo/team_2/products" ||
 		other["public_id"] == publicID {
 		t.Fatalf("cross-tenant params=%v", other)
 	}
@@ -189,7 +190,7 @@ func TestCloudinarySignValidation(t *testing.T) {
 	// The trimmed absolute folder still lands under the tenant.
 	rec := do(http.MethodPost, cloudinarySignPath, cloudinarySignBody(
 		`"fileName":"photo.png","size":1,"mimeType":"image/png","fieldName":"image","uploadId":"upload-12345678","folder":"/etc"`))
-	folder := decode(t, rec)["params"].(map[string]any)["folder"]
+	folder := decode(t, rec)["params"].(map[string]any)["asset_folder"]
 	if folder != "filament-ui-react-demo/team_1/etc" {
 		t.Fatalf("folder=%v", folder)
 	}
@@ -211,7 +212,36 @@ func TestCloudinarySignEnvOverrides(t *testing.T) {
 		t.Fatalf("sign with overrides: %d %s", rec.Code, rec.Body)
 	}
 	params := decode(t, rec)["params"].(map[string]any)
-	if params["folder"] != "my-app/team_1" || params["upload_preset"] != "signed-preset" {
+	if params["asset_folder"] != "my-app/team_1" || params["upload_preset"] != "signed-preset" {
 		t.Fatalf("params=%v", params)
+	}
+}
+
+func TestCloudinarySecretWhitespaceTrimmed(t *testing.T) {
+	useFakeCloudinaryEnv(t)
+	// A trailing newline/space from a dashboard env paste must
+	// not break the signature: the secret is trimmed like the
+	// cloud name and API key.
+	t.Setenv("CLOUDINARY_API_SECRET", "  fake-test-secret-not-real\n")
+	t.Setenv("CLOUDINARY_CLOUD_NAME", " demo-cloud ")
+	t.Setenv("CLOUDINARY_API_KEY", " 123456789012345 ")
+	rec := do(http.MethodPost, cloudinarySignPath, cloudinarySignBody(""))
+	if rec.Code != 200 {
+		t.Fatalf("sign: %d %s", rec.Code, rec.Body)
+	}
+	body := decode(t, rec)
+	if body["cloudName"] != "demo-cloud" || body["apiKey"] != "123456789012345" {
+		t.Fatalf("credentials not trimmed: %v", body)
+	}
+	if body["signature"] != recomputeSignature(t, body, "fake-test-secret-not-real") {
+		t.Fatal("signature was computed with the untrimmed secret")
+	}
+	params := body["params"].(map[string]any)
+	if params["asset_folder"] != "filament-ui-react-demo/team_1/products" ||
+		params["use_asset_folder_as_public_id_prefix"] != "true" {
+		t.Fatalf("asset_folder params=%v", params)
+	}
+	if _, ok := params["folder"]; ok {
+		t.Fatalf("legacy folder param still signed: %v", params)
 	}
 }

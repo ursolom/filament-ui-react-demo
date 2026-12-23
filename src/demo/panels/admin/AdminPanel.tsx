@@ -11,7 +11,7 @@
  * while a route chunk loads; only the content area suspends.
  */
 
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AppShell, type Navigate } from 'filament-ui-react/layout';
 import { LazyRoute, lazyNamed } from '../../components/lazy-route';
 import { MissingRecordRedirect } from '../../components/MissingRecordRedirect';
@@ -21,6 +21,8 @@ import { adminPanelWithBadges, chromeData } from '../shared/shell-chrome';
 import { loadResourceEntry } from './resources/index';
 import { matchAdminResource } from './resources/meta';
 import { ResourceRoute } from './resources/ResourceRoute';
+import { fetchRecord } from '../../lib/data-api';
+import { RouteFallback } from '../../components/lazy-route';
 
 const LoginRoute = lazyNamed<{
   ctx: DemoCtx;
@@ -28,6 +30,15 @@ const LoginRoute = lazyNamed<{
   navigate: Navigate;
   returnTo?: string;
 }>(() => import('../../auth/LoginRoute'), 'LoginRoute');
+
+const RequestPasswordResetRoute = lazyNamed<{ panel?: 'admin' | 'app' }>(
+  () => import('../../auth/PasswordResetRoutes'),
+  'RequestPasswordResetRoute',
+);
+const ResetPasswordRoute = lazyNamed<{
+  navigate: Navigate;
+  panel?: 'admin' | 'app';
+}>(() => import('../../auth/PasswordResetRoutes'), 'ResetPasswordRoute');
 
 const EditProfileRoute = lazyNamed<{
   ctx: DemoCtx;
@@ -112,10 +123,60 @@ export function AdminPanel({
     };
   }, []);
 
+  // Hooks stay above the auth early returns: logging in flips
+  // session state in place, and a hook count change crashes
+  // React (#310) instead of rendering the dashboard.
+  const routeMatch = matchAdminResource(pathname);
+  const missingRecordId =
+    routeMatch &&
+    routeMatch.page !== 'list' &&
+    routeMatch.page !== 'create' &&
+    routeMatch.recordId &&
+    !ctx.get(routeMatch.meta.collection, routeMatch.recordId)
+      ? routeMatch.recordId
+      : null;
+  const [lookupFor, setLookupFor] = useState<string | null>(null);
+  const recordLookupDone = !missingRecordId || lookupFor === missingRecordId;
+  useEffect(() => {
+    if (!missingRecordId || !routeMatch || !ctx.state.session.userId) return;
+    let cancelled = false;
+    fetchRecord(routeMatch.meta.collection, missingRecordId)
+      .then((record) => {
+        if (cancelled) return;
+        if (record) {
+          ctx.store.mergeCollection(routeMatch.meta.collection, [
+            record as never,
+          ]);
+        }
+        setLookupFor(missingRecordId);
+      })
+      .catch(() => {
+        if (!cancelled) setLookupFor(missingRecordId);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missingRecordId, pathname]);
+
   if (pathname === '/admin/login') {
     return (
       <LazyRoute resetKey={pathname}>
         <LoginRoute ctx={ctx} panel="admin" navigate={navigate} />
+      </LazyRoute>
+    );
+  }
+  if (pathname === '/admin/password-reset') {
+    return (
+      <LazyRoute resetKey={pathname}>
+        <RequestPasswordResetRoute panel="admin" />
+      </LazyRoute>
+    );
+  }
+  if (pathname.startsWith('/admin/password-reset/')) {
+    return (
+      <LazyRoute resetKey={pathname}>
+        <ResetPasswordRoute navigate={navigate} panel="admin" />
       </LazyRoute>
     );
   }
@@ -160,7 +221,12 @@ export function AdminPanel({
       const record = match.recordId
         ? ctx.get(match.meta.collection, match.recordId)
         : null;
-      content = !record ? (
+      content = !record && !recordLookupDone ? (
+        // The record may exist on the server but not in the local
+        // store yet (deep link, other tenant): wait for the lookup
+        // instead of redirecting with "Record not found".
+        <RouteFallback />
+      ) : !record ? (
         <MissingRecordRedirect
           ctx={ctx}
           navigate={navigate}

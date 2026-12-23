@@ -47,11 +47,9 @@ export function EditProfileRoute({
             });
           }
           ctx.toast({ title: 'Profile saved', status: 'success' });
-          navigate(
-            panel === 'admin'
-              ? '/admin'
-              : `/app/${ctx.state.session.tenantId ?? 'team'}/settings`,
-          );
+          // Filament stays on the profile page after saving.
+          void panel;
+          void navigate;
         } catch (err) {
           setError(
             err instanceof Error

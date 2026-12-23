@@ -11,6 +11,7 @@ export function OrdersYearOverYearWidget({ orders, ordersAll }: { orders: DemoRe
   return (
     <LineChartWidget
       heading="Orders Year-over-Year"
+      options={{ legendPosition: 'bottom' }}
       data={{
         labels: monthLabels(),
         datasets: [

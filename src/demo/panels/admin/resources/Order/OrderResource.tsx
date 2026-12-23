@@ -35,6 +35,16 @@ import {
 } from 'filament-ui-react/state';
 import { orderGlobalSearch } from '../meta';
 
+/** OR- + 6 digits, unique against existing orders. */
+export function generateOrderNumber(ctx: DemoCtx): string {
+  const taken = new Set(ctx.all('orders', true).map((o) => String(o.number)));
+  let number = '';
+  do {
+    number = `OR-${Math.floor(100000 + Math.random() * 900000)}`;
+  } while (taken.has(number));
+  return number;
+}
+
 /** Ship overwrites the order notes with the entered value (or null). */
 function shipOrder(
   ctx: DemoCtx,
@@ -191,6 +201,7 @@ export const OrderResource: ResourceDef = {
     ...ORDER_STATUS.map((option) => ({
       id: option.value,
       label: option.label,
+      badgeColor: option.color,
       badge: (ctx: DemoCtx) =>
         ctx.all('orders').filter((order) => order.status === option.value)
           .length,
@@ -204,9 +215,9 @@ export const OrderResource: ResourceDef = {
   headerStats: OrderStatsWidget,
   headerStatsQuery: OrderStatsQuery,
 
-  createDefaults: () => ({
+  createDefaults: (ctx) => ({
     // 'OR-' . random_int(100000, 999999)
-    number: `OR-${Math.floor(100000 + Math.random() * 900000)}`,
+    number: generateOrderNumber(ctx),
     customerId: null,
     status: 'new',
     totalPrice: 0,
@@ -305,7 +316,15 @@ export const OrderResource: ResourceDef = {
       ctx.notifyDb({
         title: 'New order',
         icon: 'o-shopping-bag',
-        body: `**${ctx.rel('customers', record.customerId, 'name')} ordered ${itemCount} products.**`,
+        status: 'info',
+        body: `**${ctx.rel('customers', record.customerId, 'name')} ordered ${itemCount} product${itemCount === 1 ? '' : 's'}.**`,
+        actions: [
+          {
+            id: 'view',
+            label: 'View',
+            href: `/admin/shop/orders/${record.id}/edit`,
+          },
+        ],
       });
     }
   },
@@ -394,23 +413,11 @@ export const OrderResource: ResourceDef = {
       requiresConfirmation: true,
       run: (ctx, record) => {
         if (!record) return;
-        const now = new Date();
-        const ymd = [
-          now.getFullYear(),
-          String(now.getMonth() + 1).padStart(2, '0'),
-          String(now.getDate()).padStart(2, '0'),
-        ].join('');
-        const suffix = Array.from({ length: 5 }, () =>
-          'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.charAt(
-            Math.floor(Math.random() * 36),
-          ),
-        ).join('');
-        // Excludes id, number, status, created_at, updated_at, deleted_at;
-        // status resets to new. TODO-VERIFY: whether items/address/
-        // payments are copied is UNVERIFIED; relations are not copied.
+        // Same number format as create (OR- + 6 digits), items and
+        // address copied so the replica's total still adds up.
         const copy = createRecord(ctx, 'orders', {
           customerId: record.customerId ?? null,
-          number: `OR-${ymd}-${suffix}`,
+          number: generateOrderNumber(ctx),
           totalPrice: num(record.totalPrice),
           status: 'new',
           shippingPrice: num(record.shippingPrice),
@@ -418,6 +425,35 @@ export const OrderResource: ResourceDef = {
           notes: record.notes ?? null,
           deletedAt: null,
         });
+        for (const item of ctx
+          .all('orderItems')
+          .filter((row) => row.orderId === record.id)) {
+          createRecord(ctx, 'orderItems', {
+            orderId: copy.id,
+            productId: item.productId,
+            qty: item.qty,
+            unitPrice: item.unitPrice,
+            sort: item.sort,
+          });
+        }
+        const address = ctx
+          .all('orderAddresses')
+          .find(
+            (row) =>
+              row.addressableType === 'Order' &&
+              row.addressableId === record.id,
+          );
+        if (address) {
+          createRecord(ctx, 'orderAddresses', {
+            addressableType: 'Order',
+            addressableId: copy.id,
+            country: address.country,
+            street: address.street,
+            city: address.city,
+            state: address.state,
+            zip: address.zip,
+          });
+        }
         ctx.navigate(`/admin/shop/orders/${copy.id}/edit`);
       },
     },

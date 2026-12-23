@@ -34,6 +34,23 @@ export function RegisterTeamPage({
               setError('The name field is required.');
               return;
             }
+            if (name.trim().length > 255) {
+              setError('The name must not be greater than 255 characters.');
+              return;
+            }
+            const currentUser = sessionUser(ctx.state);
+            const duplicate = ctx
+              .all('teams')
+              .some(
+                (team) =>
+                  (currentUser?.teamIds ?? []).includes(team.id) &&
+                  String(team.name).toLowerCase() ===
+                    name.trim().toLowerCase(),
+              );
+            if (duplicate) {
+              setError('You already have a team with this name.');
+              return;
+            }
             setSubmitting(true);
             const team = ctx.store.create('teams', {
               name: name.trim(),

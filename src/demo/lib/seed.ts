@@ -2,10 +2,13 @@
  * Deterministic seed data — MOCK_DATA_STRATEGY.md §§1–4, 8.
  *
  * - Seeded RNG (mulberry32, fixed constant): reseeding reproduces identical
- *   ids, names, dates and amounts. No Math.random()/Date.now() in factories;
- *   "now" is the fixed SEED_ANCHOR date with relative offsets.
- * - Demo profile volumes are the React recommendations in MOCK §4 (scaled
- *   down from the demo's ~1000 orders/customers etc. to fit LocalStorage).
+ *   ids, names and amounts. Dates are relative to the seed moment
+ *   (the `anchor` argument, default now) so dashboards, flagged
+ *   orders and "days old" never go stale against a fixed calendar
+ *   date; the Go seed.json keeps SEED_ANCHOR and is rebased to now
+ *   on load/reset (internal/store).
+ * - Demo profile volumes approach the official demo's scale while
+ *   keeping the local fallback store usable.
  * - Every enum value appears; workflow states (new orders, pending leave,
  *   submitted expenses) are guaranteed non-zero so nav badges render.
  * - createdAt spreads over the 12 months before the anchor with monthly
@@ -50,7 +53,6 @@ import type {
 } from 'filament-ui-react/state';
 import {
   COUNTRY_CODE,
-  CURRENCY_CODE,
   EMPLOYMENT_TYPE,
   EXPENSE_CATEGORY,
   EXPENSE_STATUS,
@@ -66,7 +68,7 @@ import { CURRENT_SCHEMA_VERSION } from 'filament-ui-react/state';
 
 /** Fixed seed constant — changing it changes every seeded value. */
 export const SEED_RNG_SEED = 0x5eed_f11a;
-/** Fixed "now" anchor so screenshots/tests never drift (MOCK §1.2). */
+/** Anchor baked into seed.json; rebased to now when served. */
 export const SEED_ANCHOR = '2026-01-15T12:00:00.000Z';
 export const ADMIN_EMAIL = 'admin@filamentphp.com';
 
@@ -209,8 +211,10 @@ function round2(n: number): number {
 }
 
 /** ISO timestamp `daysAgo` before the anchor, at a deterministic time. */
+let anchorMs = Date.parse(SEED_ANCHOR);
+
 function daysBeforeAnchor(rng: Rng, daysAgo: number): string {
-  const base = Date.parse(SEED_ANCHOR) - daysAgo * DAY_MS;
+  const base = anchorMs - daysAgo * DAY_MS;
   const jitter = rng.int(0, 8 * 3600) * 1000;
   return new Date(base - jitter).toISOString();
 }
@@ -286,19 +290,19 @@ export const DEMO_COUNTS: SeedCounts = {
   teams: 2, // MOCK §3: seed 1-2 teams
   brands: 12,
   productCategories: 12, // 4 parents x 2 children + parents = 12
-  products: 36,
-  customers: 60,
-  orders: 80,
+  products: 72,
+  customers: 240,
+  orders: 320,
   postCategories: 8,
-  authors: 8,
-  posts: 24,
+  authors: 12,
+  posts: 48,
   departments: 6, // incl. children
-  employees: 40,
-  leaveRequests: 60,
-  projects: 12,
-  tasks: 60,
-  timesheets: 240,
-  expenses: 48,
+  employees: 80,
+  leaveRequests: 120,
+  projects: 24,
+  tasks: 180,
+  timesheets: 720,
+  expenses: 96,
   databaseNotifications: 12,
 };
 
@@ -331,7 +335,9 @@ export const MINIMAL_COUNTS: SeedCounts = {
 export function buildSeedState(
   profile: SeedProfile = 'demo',
   appVersion = '0.0.0',
+  anchor: Date = new Date(),
 ): AppState {
+  anchorMs = anchor.getTime();
   const rng = createRng();
   const counts = profile === 'demo' ? DEMO_COUNTS : MINIMAL_COUNTS;
   const counters = new Map<string, number>();
@@ -473,7 +479,10 @@ export function buildSeedState(
 
   const products: Product[] = Array.from({ length: counts.products }, (_, i) => {
     const id = nextId('product');
-    const name = PRODUCT_WORDS[i % PRODUCT_WORDS.length];
+    const cycle = Math.floor(i / PRODUCT_WORDS.length);
+    const name =
+      PRODUCT_WORDS[i % PRODUCT_WORDS.length] +
+      (cycle ? ` ${['Pro', 'Plus', 'Max', 'Lite'][cycle - 1] ?? cycle}` : '');
     // Margin 20-70%, stock inversely correlated (DEMO_DATA_MODELS.md §4).
     const margin = rng.int(20, 70) / 100;
     const price = round2(rng.int(15, 900) + rng.int(0, 99) / 100);
@@ -560,20 +569,29 @@ export function buildSeedState(
     ORDER_STATUS.map((o) => o.value),
     [3, 3, 2, 6, 1],
   );
+  const activeCustomers = customers.filter((c) => !c.deletedAt);
   for (let i = 0; i < counts.orders; i++) {
     const status = pickOrderStatus();
     // FlaggedOrders: new >= 3 days old, processing >= 7 days old (VERIFIED).
-    let daysAgo = spreadDaysAgo(rng);
+    // Spread over 24 months (recent-heavy) so the YoY widget's prior
+    // series has data instead of a flat zero line.
+    let daysAgo =
+      rng.chance(0.72) ? spreadDaysAgo(rng) : 365 + spreadDaysAgo(rng);
     if (status === 'new' && i % 3 === 0) daysAgo = rng.int(4, 20);
     if (status === 'processing' && i % 3 === 1) daysAgo = rng.int(8, 30);
     const created = stamps(daysAgo);
+    // Orders belong to live customers only: a trashed customer on
+    // a live order made the customer column/search disagree with
+    // the customers list.
+    const customer = rng.pick(activeCustomers);
     const order: Order = {
       id: nextId('order'),
-      customerId: rng.pick(customers).id,
-      number: `ORD-${String(10000 + i)}`,
+      customerId: customer.id,
+      // Same format the create form generates: OR- + 6 digits.
+      number: `OR-${String(100000 + i)}`,
       totalPrice: 0, // filled from items + shipping below
       status,
-      shippingPrice: round2(rng.int(0, 25)),
+      shippingPrice: round2(rng.int(0, 2500) / 100),
       shippingMethod: rng.pick(['standard', 'express', 'overnight']),
       // TODO-VERIFY: shipping_method vocabulary UNVERIFIED in state specs.
       notes: rng.chance(0.25) ? 'Leave at the front desk.' : null,
@@ -582,8 +600,12 @@ export function buildSeedState(
     };
     const itemCount = rng.int(1, 4);
     let itemsTotal = 0;
+    const usedProducts = new Set<string>();
     for (let j = 0; j < itemCount; j++) {
-      const product = rng.pick(products);
+      // distinct() in the form: one row per product per order.
+      let product = rng.pick(products);
+      while (usedProducts.has(product.id)) product = rng.pick(products);
+      usedProducts.add(product.id);
       const qty = rng.int(1, 3);
       orderItems.push({
         id: nextId('order_item'),
@@ -599,29 +621,42 @@ export function buildSeedState(
     order.totalPrice = round2(itemsTotal + order.shippingPrice);
     orders.push(order);
 
-    const [city, state, zipPrefix] = rng.pick(CITIES);
+    // Ship to the customer's own address, not a random city that
+    // contradicts the customer record.
+    const customerAddress = addresses.find(
+      (a) => a.id === customer.addressIds[0],
+    );
     orderAddresses.push({
       id: nextId('order_address'),
       addressableType: 'Order',
       addressableId: order.id,
-      country: rng.pick(COUNTRY_CODE).value,
-      street: `${rng.int(10, 999)} ${rng.pick(STREETS)}`,
-      city,
-      state,
-      zip: `${zipPrefix}${String(rng.int(10, 99))}`,
+      country: customerAddress?.country ?? 'us',
+      street: customerAddress?.street ?? '',
+      city: customerAddress?.city ?? '',
+      state: customerAddress?.state ?? '',
+      zip: customerAddress?.zip ?? '',
       ...created,
     });
 
-    const paymentCount = status === 'cancelled' ? 0 : rng.int(0, 2);
+    // Payments split the order total (never 150% of it) in the
+    // order's currency.
+    const paymentCount =
+      status === 'cancelled' || status === 'new' ? 0 : rng.int(1, 2);
+    let paidSoFar = 0;
     for (let j = 0; j < paymentCount; j++) {
+      const amount =
+        j === paymentCount - 1
+          ? round2(order.totalPrice - paidSoFar)
+          : round2(order.totalPrice / paymentCount);
+      paidSoFar = round2(paidSoFar + amount);
       payments.push({
         id: nextId('payment'),
         orderId: order.id,
         reference: `PAY-${String(50000 + payments.length)}`,
         provider: rng.chance(0.6) ? 'stripe' : 'paypal',
         method: rng.pick(PAYMENT_METHOD).value,
-        amount: j === 0 ? order.totalPrice : round2(order.totalPrice / 2),
-        currency: rng.pick(CURRENCY_CODE).value,
+        amount,
+        currency: 'usd',
         ...created,
       });
     }
@@ -666,7 +701,10 @@ export function buildSeedState(
 
   const posts: Post[] = Array.from({ length: counts.posts }, (_, i) => {
     const id = nextId('post');
-    const title = POST_TITLES[i % POST_TITLES.length];
+    const postCycle = Math.floor(i / POST_TITLES.length);
+    const title =
+      POST_TITLES[i % POST_TITLES.length] +
+      (postCycle ? `, Part ${postCycle + 1}` : '');
     // Mix of published (past) and draft (future/null) — derived status.
     const publishedAt =
       i % 6 === 5
@@ -696,7 +734,7 @@ export function buildSeedState(
     for (let j = 0; j < n; j++) {
       comments.push({
         id: nextId('comment'),
-        customerId: rng.pick(customers).id,
+        customerId: rng.pick(activeCustomers).id,
         commentableType: type,
         commentableId: id,
         title: rng.pick(['Great quality', 'As expected', 'Would buy again', 'Helpful', 'Recommended']),
@@ -789,6 +827,37 @@ export function buildSeedState(
     employees[employees.length - 1].deletedAt = daysBeforeAnchor(rng, 9);
   }
   const activeEmployees = employees.filter((e) => !e.deletedAt);
+  // Manager: the longest-serving active employee in the same
+  // department (never self). Carried as a demo-owned extra field
+  // until the package Employee type grows managerId.
+  for (const employee of employees) {
+    const peers = activeEmployees
+      .filter(
+        (e) => e.departmentId === employee.departmentId && e.id !== employee.id,
+      )
+      .sort((a, b) => String(a.hireDate).localeCompare(String(b.hireDate)));
+    (employee as unknown as Record<string, unknown>).managerId =
+      peers[0]?.id ?? null;
+  }
+  // Department limits/budgets agree with the people actually in
+  // them (parent limits roll up their children), so Open Capacity
+  // and the over-limit row highlight mean something.
+  for (const department of departments) {
+    const childIds = departments
+      .filter((d) => d.parentId === department.id)
+      .map((d) => d.id);
+    const memberIds = new Set([department.id, ...childIds]);
+    const members = activeEmployees.filter((e) =>
+      memberIds.has(String(e.departmentId)),
+    );
+    department.headcountLimit = members.length + rng.int(1, 6);
+    department.budget = Math.max(
+      50000,
+      Math.round(
+        (members.reduce((sum, e) => sum + e.salary, 0) * 1.25) / 1000,
+      ) * 1000,
+    );
+  }
 
   const pickLeaveType = statusPicker(rng, LEAVE_TYPE.map((o) => o.value));
   const pickLeaveStatus = statusPicker(
@@ -810,7 +879,10 @@ export function buildSeedState(
       return {
         id: nextId('leave_request'),
         employeeId: employee.id,
-        approverId: approver.id === employee.id ? null : approver.id,
+        approverId:
+          ((employee as unknown as Record<string, unknown>)
+            .managerId as string | null) ??
+          (approver.id === employee.id ? null : approver.id),
         type: pickLeaveType(),
         status,
         startDate: dateOnly(start),
@@ -838,7 +910,10 @@ export function buildSeedState(
     [3, 5, 3, 1],
   );
   const projects: Project[] = Array.from({ length: counts.projects }, (_, i) => {
-    const name = PROJECT_NAMES[i % PROJECT_NAMES.length];
+    const projectCycle = Math.floor(i / PROJECT_NAMES.length);
+    const name =
+      PROJECT_NAMES[i % PROJECT_NAMES.length] +
+      (projectCycle ? ` ${projectCycle + 1}.0` : '');
     const estimated = rng.int(80, 800);
     const budget = rng.int(20, 400) * 1000;
     const startDaysAgo = rng.int(30, 300);
@@ -904,7 +979,20 @@ export function buildSeedState(
       employeeId: employee.id,
       taskId: task?.id ?? null,
       projectId: task?.projectId ?? rng.pick(activeProjects).id,
-      date: dateOnly(daysBeforeAnchor(rng, rng.int(0, 180))),
+      date: dateOnly(
+        daysBeforeAnchor(
+          rng,
+          Math.min(
+            rng.int(0, 364),
+            Math.max(
+              0,
+              Math.floor(
+                (anchorMs - Date.parse(String(employee.hireDate))) / DAY_MS,
+              ),
+            ),
+          ),
+        ),
+      ),
       hours,
       minutes,
       description: rng.chance(0.6) ? 'Seeded timesheet entry.' : null,
@@ -927,22 +1015,26 @@ export function buildSeedState(
   for (let i = 0; i < counts.expenses; i++) {
     const status = pickExpenseStatus();
     const created = stamps(spreadDaysAgo(rng));
+    const expenseEmployee = rng.pick(activeEmployees);
     const expense: Expense = {
       id: nextId('expense'),
-      employeeId: rng.pick(activeEmployees).id,
+      employeeId: expenseEmployee.id,
       projectId: rng.chance(0.7) ? rng.pick(activeProjects).id : null,
       expenseNumber: `EXP-${String(20000 + i)}`,
       status,
       category: pickExpenseCategory(),
       description: 'Seeded demo expense.',
       totalAmount: 0, // filled from lines below
-      currency: rng.pick(CURRENCY_CODE).value,
+      currency: 'usd',
       submittedAt: status === 'draft' ? null : created.createdAt,
       approvedAt:
         status === 'approved' || status === 'reimbursed' ? created.createdAt : null,
       approvedBy:
         status === 'approved' || status === 'reimbursed'
-          ? rng.pick(activeEmployees).id
+          ? (((expenseEmployee as unknown as Record<string, unknown>)
+              .managerId as string | null) ??
+            activeEmployees.find((e) => e.id !== expenseEmployee.id)?.id ??
+            null)
           : null,
       receiptPath: null,
       notes: null,
@@ -970,21 +1062,61 @@ export function buildSeedState(
     expenses.push(expense);
   }
 
+  // Project/task actuals are derived from the timesheets and
+  // expenses above, not independent random numbers that contradict
+  // the relation managers.
+  for (const task of tasks) {
+    const logged = timesheets
+      .filter((sheet) => sheet.taskId === task.id)
+      .reduce((sum, sheet) => sum + sheet.hours + sheet.minutes / 60, 0);
+    if (logged > 0) task.actualHours = round2(logged);
+  }
+  for (const project of projects) {
+    const sheets = timesheets.filter((sheet) => sheet.projectId === project.id);
+    const logged = sheets.reduce(
+      (sum, sheet) => sum + sheet.hours + sheet.minutes / 60,
+      0,
+    );
+    if (logged > 0) project.actualHours = round2(logged);
+    const spent =
+      sheets.reduce((sum, sheet) => sum + sheet.totalCost, 0) +
+      expenses
+        .filter(
+          (expense) =>
+            expense.projectId === project.id && expense.status !== 'draft',
+        )
+        .reduce((sum, expense) => sum + expense.totalAmount, 0);
+    if (spent > 0) project.spent = round2(spent);
+    if (project.spent > project.budget) {
+      project.budget = Math.ceil((project.spent * 1.2) / 1000) * 1000;
+    }
+  }
+
   /* --- Database notifications (order pattern, MOCK §3) -------------- */
   const databaseNotifications: DatabaseNotification[] = Array.from(
     { length: counts.databaseNotifications },
     (_, i) => {
-      const order = orders[i % orders.length];
+      // Most recent orders first, matching the bell's ordering.
+      const recent = [...orders]
+        .filter((o) => !o.deletedAt)
+        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+      const order = recent[i % recent.length];
       const customer = customers.find((c) => c.id === order.customerId);
       const itemCount = orderItems.filter((item) => item.orderId === order.id).length;
-      const created = stamps(rng.int(0, 30));
+      const created = { createdAt: order.createdAt, updatedAt: order.createdAt };
       return {
         id: nextId('notification'),
         userId: users[0].id,
-        title: `${customer?.name ?? 'A customer'} ordered ${itemCount} products.`,
+        title: `${customer?.name ?? 'A customer'} ordered ${itemCount} product${itemCount === 1 ? '' : 's'}.`,
         body: `Order ${order.number}`,
         status: 'info',
-        actions: null,
+        actions: [
+          {
+            id: 'view',
+            label: 'View',
+            href: `/admin/shop/orders/${order.id}/edit`,
+          },
+        ],
         readAt: i % 3 === 0 ? null : created.createdAt, // mix read/unread
         ...created,
       };
@@ -1019,7 +1151,7 @@ export function buildSeedState(
 
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
-    seededAt: SEED_ANCHOR,
+    seededAt: new Date(anchorMs).toISOString(),
     seedProfile: profile,
     appVersion,
     session: { userId: users[0].id, panel: 'admin', tenantId: teams[0]?.id ?? null },

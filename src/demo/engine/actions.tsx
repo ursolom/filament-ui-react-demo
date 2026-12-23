@@ -12,7 +12,8 @@ import {
   importAction,
   restoreAction,
 } from 'filament-ui-react/components/actions';
-import { isSoftDeletable } from 'filament-ui-react/state';
+import { flushMutations, isSoftDeletable } from 'filament-ui-react/state';
+import { fetchListPage } from '../lib/data-api';
 import {
   BLOCKED_DELETE_MESSAGE,
   type DemoActionDef,
@@ -21,6 +22,7 @@ import {
   type ResourceDef,
   resourceBasePath,
 } from '../types';
+import { tenantRecords } from '../lib/tenant-scope';
 import {
   type FormData,
   type FormErrors,
@@ -175,12 +177,18 @@ export function ModalForm({
   );
 }
 
+/**
+ * Blocked delete: Filament's DeleteAction with its action replaced
+ * by the warning notification. The confirmation modal stays (it is
+ * part of DeleteAction), but there is no success toast — the
+ * warning is the only notification, and nothing is deleted.
+ */
 export function blockedDelete(ctx: DemoCtx): ActionDef<DemoRecord> {
   return deleteAction<DemoRecord>({
     onRun: () => {
       ctx.toast({ title: BLOCKED_DELETE_MESSAGE, status: 'warning' });
     },
-    overrides: { requiresConfirmation: false, successNotificationTitle: undefined },
+    overrides: { successNotificationTitle: undefined },
   });
 }
 
@@ -189,7 +197,7 @@ export function blockedDeleteBulk(ctx: DemoCtx): ActionDef<DemoRecord> {
     onRun: () => {
       ctx.toast({ title: BLOCKED_DELETE_MESSAGE, status: 'warning' });
     },
-    overrides: { requiresConfirmation: false, successNotificationTitle: undefined },
+    overrides: { successNotificationTitle: undefined },
   });
 }
 
@@ -322,13 +330,35 @@ export function singularize(title: string): string {
 /* Import / export (client-side CSV; queued jobs are caller contract)  */
 /* ------------------------------------------------------------------ */
 
+/** Exporter/importer column name: camelCase state field -> snake_case. */
+export function exportColumnName(field: string): string {
+  return field.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+}
+
+const COLUMN_LABELS: Record<string, string> = {
+  id: 'ID',
+  isVisible: 'Visibility',
+  seoTitle: 'SEO title',
+  seoDescription: 'SEO description',
+  updatedAt: 'Last modified at',
+  githubHandle: 'GitHub handle',
+  twitterHandle: 'Twitter handle',
+};
+
+/** Modal column label (Filament exporter label, not the raw field). */
+export function exportColumnLabel(field: string): string {
+  if (COLUMN_LABELS[field]) return COLUMN_LABELS[field];
+  const words = exportColumnName(field).replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function toCsv(columns: string[], rows: DemoRecord[]): string {
   const escape = (value: unknown) => {
     const text = value === null || value === undefined ? '' : String(value);
     return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   };
   return [
-    columns.join(','),
+    columns.map(exportColumnName).join(','),
     ...rows.map((row) => columns.map((c) => escape(row[c])).join(',')),
   ].join('\n');
 }
@@ -343,6 +373,113 @@ export function downloadCsv(filename: string, csv: string) {
   URL.revokeObjectURL(url);
 }
 
+/** Minimal RFC-4180 CSV parser (quoted fields, CRLF, escapes). */
+export function parseCsv(text: string): Record<string, string>[] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (quoted) {
+      if (char === '"' && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (char === '"') quoted = false;
+      else field += char;
+    } else if (char === '"') quoted = true;
+    else if (char === ',') {
+      row.push(field);
+      field = '';
+    } else if (char === '\n' || char === '\r') {
+      if (char === '\r' && text[i + 1] === '\n') i++;
+      row.push(field);
+      field = '';
+      if (row.some((cell) => cell.trim() !== '')) rows.push(row);
+      row = [];
+    } else field += char;
+  }
+  row.push(field);
+  if (row.some((cell) => cell.trim() !== '')) rows.push(row);
+  const [header, ...body] = rows;
+  if (!header) return [];
+  return body.map((cells) =>
+    Object.fromEntries(header.map((name, i) => [name.trim(), cells[i] ?? ''])),
+  );
+}
+
+function coerceImportValue(field: string, value: string): unknown {
+  if (value === '') return null;
+  if (/^(is[A-Z]|has[A-Z])/.test(field)) {
+    return ['1', 'true', 'yes'].includes(value.toLowerCase());
+  }
+  if (/^(position|sort|qty|.*Count|.*Limit)$/.test(field)) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : value;
+  }
+  return value;
+}
+
+/**
+ * Import parsed rows into a collection, upserting by slug (the
+ * documented importer resolution) or name. Returns row counts.
+ */
+export function importRows(
+  def: ResourceDef,
+  ctx: DemoCtx,
+  rows: Record<string, string>[],
+  selectedColumns: string[],
+): { created: number; updated: number } {
+  let created = 0;
+  let updated = 0;
+  for (const row of rows) {
+    const data: Record<string, unknown> = {};
+    for (const column of selectedColumns) {
+      const raw = row[column] ?? row[exportColumnName(column)];
+      if (raw !== undefined) data[column] = coerceImportValue(column, raw);
+    }
+    if (!Object.values(data).some((value) => value !== null && value !== '')) {
+      continue;
+    }
+    const existing = tenantRecords(ctx, def.collection).find(
+      (record) =>
+        (data.slug && record.slug === data.slug) ||
+        (!data.slug && data.name && record.name === data.name),
+    );
+    if (existing) {
+      ctx.store.update(def.collection, existing.id, data as never);
+      updated++;
+    } else {
+      ctx.store.create(def.collection, {
+        ...(def.createDefaults ? def.createDefaults(ctx) : {}),
+        ...data,
+      } as never);
+      created++;
+    }
+  }
+  return { created, updated };
+}
+
+async function readImportFile(file: unknown): Promise<string | null> {
+  const item = Array.isArray(file) ? file[0] : file;
+  if (!item) return null;
+  const candidate =
+    item instanceof Blob
+      ? item
+      : ((item as { file?: unknown }).file as Blob | undefined);
+  if (candidate instanceof Blob) return candidate.text();
+  const url = (item as { url?: string }).url;
+  if (url) {
+    try {
+      const response = await fetch(url);
+      return response.ok ? await response.text() : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export function importExportActions(
   def: ResourceDef,
   ctx: DemoCtx,
@@ -351,20 +488,50 @@ export function importExportActions(
   if (def.importColumns?.length) {
     actions.push(
       importAction<DemoRecord>({
-        columns: def.importColumns.map((c) => ({ value: c, label: c })),
-        onRun: ({ data }) => {
-          const file = data.file as { name?: string } | undefined;
+        modelLabelPlural: def.label,
+        columns: def.importColumns.map((c) => ({
+          value: c,
+          label: exportColumnLabel(c),
+        })),
+        // All importer columns mapped by default.
+        fillForm: { columns: [...def.importColumns] },
+        // The handler toasts once; the preset success title would
+        // add a second "Import started" toast on top.
+        overrides: { successNotificationTitle: undefined },
+        onRun: async ({ data }) => {
+          const text = await readImportFile(data.file);
+          if (text === null) {
+            ctx.toast({
+              title: 'Import failed',
+              body: 'The CSV file could not be read.',
+              status: 'danger',
+            });
+            return;
+          }
+          const selected = Array.isArray(data.columns)
+            ? def.importColumns!.filter((c) =>
+                (data.columns as unknown[]).includes(c),
+              )
+            : def.importColumns!;
+          const { created, updated } = importRows(
+            def,
+            ctx,
+            parseCsv(text),
+            selected.length ? selected : def.importColumns!,
+          );
+          // Persist imported rows to the backend before reporting
+          // completion (mutation sync is otherwise debounced).
+          await flushMutations();
           ctx.toast({
-            title: 'Import queued',
-            body: file?.name
-              ? `${file.name} will be imported into ${def.label}.`
-              : `Import into ${def.label} queued.`,
+            title: 'Import completed',
+            body: `${created} created, ${updated} updated in ${def.label}.`,
             status: 'success',
           });
           ctx.notifyDb({
             title: 'Import completed',
-            body: `${def.label} import finished.`,
+            body: `${def.label}: ${created} created, ${updated} updated.`,
             icon: 'o-arrow-up-tray',
+            status: 'success',
           });
         },
       }),
@@ -373,11 +540,48 @@ export function importExportActions(
   if (def.exportColumns?.length) {
     actions.push(
       exportAction<DemoRecord>({
-        columns: def.exportColumns.map((c) => ({ value: c, label: c })),
-        onRun: () => {
+        modelLabelPlural: def.label,
+        // The demo produces CSV only; offering XLSX and then
+        // downloading a CSV was a miswire.
+        formats: ['csv'],
+        columns: def.exportColumns.map((c) => ({
+          value: c,
+          label: exportColumnLabel(c),
+        })),
+        // Every exporter column selected by default (Filament).
+        fillForm: { format: 'csv', columns: [...def.exportColumns] },
+        onRun: async ({ data }) => {
+          const selected = Array.isArray(data.columns)
+            ? def.exportColumns!.filter((c) =>
+                (data.columns as unknown[]).includes(c),
+              )
+            : def.exportColumns!;
+          const columns = selected.length ? selected : def.exportColumns!;
+          // Backend export: page through the collection endpoint
+          // (server tenant-scopes and excludes soft-deleted);
+          // fall back to the tenant-scoped local store offline.
+          await flushMutations();
+          const serverRows: DemoRecord[] = [];
+          let page = 1;
+          for (;;) {
+            const result = await fetchListPage(def.collection, {
+              page,
+              perPage: 100,
+              fields: columns,
+            });
+            if (!result) break;
+            serverRows.push(...result.data);
+            if (page >= result.totalPages) break;
+            page++;
+          }
           downloadCsv(
             `${def.slug.replace(/\//g, '-')}.csv`,
-            toCsv(def.exportColumns!, ctx.all(def.collection, true)),
+            toCsv(
+              columns,
+              serverRows.length
+                ? serverRows
+                : tenantRecords(ctx, def.collection),
+            ),
           );
           ctx.notifyDb({
             title: 'Export ready',

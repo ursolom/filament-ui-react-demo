@@ -33,7 +33,7 @@ import {
 } from './form';
 import { subNavigation } from './record-sub-navigation';
 import { RelationManagersNode } from './relation-managers';
-import { saveRecord } from './save-record';
+import { mergeCreateDefaults, saveRecord } from './save-record';
 
 export function ResourceCreatePage(props: { def: ResourceDef; ctx: DemoCtx }) {
   return <ResourceCreatePageInner key={props.def.slug} {...props} />;
@@ -52,7 +52,14 @@ function ResourceCreatePageInner({
         sections: def.wizard.flatMap((step) => step.schema.sections),
       }
     : def.form;
-  const [data, setData] = useState<FormData>(() => initialData(schema));
+  // Generated defaults (order/expense number, status) are part of
+  // the create form state, as in Filament's fillForm: the disabled
+  // number field shows the value that will be saved.
+  const freshData = (): FormData =>
+    def.createDefaults
+      ? mergeCreateDefaults(initialData(schema), def.createDefaults(ctx))
+      : initialData(schema);
+  const [data, setData] = useState<FormData>(freshData);
   const [errors, setErrors] = useState<FormErrors>({});
 
   const submit = async ({ createAnother }: { createAnother: boolean }) => {
@@ -66,13 +73,24 @@ function ResourceCreatePageInner({
       ctx.toast({ title: 'Please fix the highlighted fields.', status: 'danger' });
       return;
     }
-    const saved = saveRecord(def, ctx, data, 'create');
+    let saved: DemoRecord;
+    try {
+      saved = saveRecord(def, ctx, data, 'create');
+    } catch (error) {
+      // Store validation (FK/unique) must surface, not crash the page.
+      ctx.toast({
+        title: 'Could not create record',
+        body: error instanceof Error ? error.message : String(error),
+        status: 'danger',
+      });
+      return;
+    }
     // Persist before navigating: the edit/view route fetches the
     // record from the API and would 404 on the debounced sync.
     await flushMutations();
     ctx.toast({ title: 'Created', status: 'success' });
     if (createAnother) {
-      setData(initialData(schema));
+      setData(freshData());
       setErrors({});
     } else {
       ctx.navigate(
@@ -83,6 +101,9 @@ function ResourceCreatePageInner({
 
   return (
     <CreateRecordPage<DemoRecord>
+      modelLabel={def.modelLabel}
+      modelLabelPlural={def.label}
+      listUrl={base}
       heading={`Create ${def.modelLabel}`}
       breadcrumbs={[
         { label: def.label, href: base },
@@ -213,9 +234,14 @@ function ResourceEditPageInner({
 
   return (
     <EditRecordPage<DemoRecord>
+      modelLabel={def.modelLabel}
+      modelLabelPlural={def.label}
+      recordTitle={recordTitle(def, record)}
+      listUrl={base}
       heading={`Edit ${recordTitle(def, record)}`}
       breadcrumbs={[
         { label: def.label, href: base },
+        { label: recordTitle(def, record) },
         { label: 'Edit' },
       ]}
       record={record}
@@ -262,7 +288,16 @@ function ResourceEditPageInner({
           });
           return;
         }
-        saveRecord(def, ctx, data, 'edit', record);
+        try {
+          saveRecord(def, ctx, data, 'edit', record);
+        } catch (error) {
+          ctx.toast({
+            title: 'Could not save record',
+            body: error instanceof Error ? error.message : String(error),
+            status: 'danger',
+          });
+          return;
+        }
         await flushMutations();
         ctx.toast({ title: 'Saved', status: 'success' });
       }}

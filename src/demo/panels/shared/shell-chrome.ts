@@ -208,6 +208,10 @@ export function chromeData(
           title: n.title,
           body: n.body ?? undefined,
           status: (n.status as DatabaseNotificationRecord['data']['status']) ?? undefined,
+          icon: (n as { icon?: DatabaseNotificationRecord['data']['icon'] }).icon,
+          actions: Array.isArray(n.actions)
+            ? (n.actions as { id: string; label: string; href?: string }[])
+            : undefined,
         },
         readAt: n.readAt,
         createdAt: n.createdAt,
@@ -230,8 +234,17 @@ export function chromeData(
         label: 'Reset demo data',
         icon: 'o-arrow-path',
         onClick: () => {
-          ctx.store.resetDemoData();
-          ctx.toast({ title: 'Demo data reset', status: 'success' });
+          // Server first: resetting only the local store let the
+          // next counts/list fetch resurrect the pre-reset data.
+          fetch(`${API_BASE}/api/state/reset`, {
+            method: 'POST',
+            credentials: 'include',
+          })
+            .catch(() => undefined)
+            .then(() => {
+              ctx.store.resetDemoData();
+              ctx.toast({ title: 'Demo data reset', status: 'success' });
+            });
         },
       },
     ],

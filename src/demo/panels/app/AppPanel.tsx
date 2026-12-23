@@ -106,6 +106,26 @@ export function AppPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathTenantValid, pathTenantId, sessionTenantId]);
 
+  // Hooks stay above the auth early returns (hook-count change
+  // on login crashes React #310).
+  const ownTenantId =
+    (sessionTenantId && memberTeamIds.has(sessionTenantId)
+      ? sessionTenantId
+      : undefined) ??
+    ctx
+      .all('teams')
+      .find((team) => isTeamVisible(ctx, team, memberTeamIds))?.id;
+  // Panel root redirects to the tenant settings (or team
+  // registration when the user has no team), never a 404.
+  const isPanelRoot = pathname === '/app' || pathname === '/app/';
+  const loggedIn = Boolean(ctx.state.session.userId);
+  useEffect(() => {
+    if (loggedIn && isPanelRoot) {
+      navigate(ownTenantId ? `/app/${ownTenantId}/settings` : '/app/new');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loggedIn, isPanelRoot, ownTenantId]);
+
   const authRoute = (route: ReactNode) => (
     <LazyRoute resetKey={pathname}>{route}</LazyRoute>
   );
@@ -133,13 +153,6 @@ export function AppPanel({
   if (pathname === '/app/new') {
     return authRoute(<RegisterTeamPage ctx={ctx} navigate={navigate} />);
   }
-  const ownTenantId =
-    (sessionTenantId && memberTeamIds.has(sessionTenantId)
-      ? sessionTenantId
-      : undefined) ??
-    ctx
-      .all('teams')
-      .find((team) => isTeamVisible(ctx, team, memberTeamIds))?.id;
   const tenantId = pathTenantValid
     ? pathTenantId!
     : (ownTenantId ?? 'team');

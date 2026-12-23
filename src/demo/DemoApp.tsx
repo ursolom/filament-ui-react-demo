@@ -18,11 +18,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Navigate } from 'filament-ui-react/layout';
 import { usePersistenceStatus, useStore } from 'filament-ui-react/state/react';
+import { flushMutations } from 'filament-ui-react/state';
 import { ensureDemoUser, type AuthUser } from './auth/auth-session';
 import { useDemoCtx } from './hooks/useDemoCtx';
 import { fetchCounts } from './lib/data-api';
 import { loadRouteData } from './lib/route-data';
 import { LazyRoute, lazyNamed } from './components/lazy-route';
+import { applyThemeVariant } from 'filament-ui-react/tokens';
 import { type DemoCtx } from './types';
 
 // Panels are separate chunks: an /admin visit never downloads the
@@ -55,6 +57,16 @@ export function DemoApp({
   navigate: Navigate;
 }) {
   const ctx = useDemoCtx(navigate);
+  // Panel theme variant follows the route on every page, not
+  // only auth screens: crossing /admin -> /app used to keep the
+  // demo variant (and vice versa) until a login page remounted.
+  useEffect(() => {
+    applyThemeVariant(
+      pathname === '/app' || pathname.startsWith('/app/')
+        ? 'production'
+        : 'demo',
+    );
+  }, [pathname]);
   const persistence = usePersistenceStatus();
   const store = useStore();
 
@@ -131,22 +143,31 @@ export function DemoApp({
     loadRouteData(pathname, store).catch(() => undefined);
   }, [pathname, store]);
 
-  // Sidebar badges from the counts endpoint (one small payload per
-  // navigation; local predicates are the offline fallback).
+  // Sidebar badges from the counts endpoint (local predicates are
+  // the offline fallback). Refetch on navigation AND after local
+  // mutations (debounced, after the mutation sync flushes) —
+  // badges used to stay stale until the next navigation.
   const [serverBadges, setServerBadges] = useState<Record<
     string,
     number
   > | null>(null);
+  const stateForBadges = ctx.state;
   useEffect(() => {
     if (pathname.endsWith('/login')) return;
     let cancelled = false;
-    fetchCounts().then((counts) => {
-      if (!cancelled && counts) setServerBadges(counts.badges);
-    });
+    const timer = setTimeout(() => {
+      flushMutations()
+        .catch(() => undefined)
+        .then(() => fetchCounts())
+        .then((counts) => {
+          if (!cancelled && counts) setServerBadges(counts.badges);
+        });
+    }, 350);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [pathname]);
+  }, [pathname, stateForBadges]);
 
   useEffect(() => {
     const onPageHide = () => store.flush();

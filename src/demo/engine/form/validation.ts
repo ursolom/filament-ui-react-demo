@@ -80,7 +80,10 @@ export function validateFields(
         continue;
       }
     }
-    if (field.unique && opts.collection) {
+    // Disabled unique fields are generated (slug from name, order
+    // number): saveRecord suffixes/regenerates on clash, so the
+    // user must not be blocked by a value they cannot edit.
+    if (field.unique && opts.collection && !field.disabled) {
       const clash = ctx
         .all(opts.collection, true)
         .some((r) => r.id !== opts.recordId && String(r[field.name]) === String(value));

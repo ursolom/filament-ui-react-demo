@@ -98,7 +98,10 @@ export function ShopDashboard({ ctx }: { ctx: DemoCtx }) {
   }, [ctx.state, filters]);
 
   const { orders, customers, products, items } = data;
-  const revenue = orders.reduce((sum, o) => sum + num(o.totalPrice), 0);
+  // Cancelled orders are not revenue.
+  const revenue = orders
+    .filter((o) => o.status !== 'cancelled')
+    .reduce((sum, o) => sum + num(o.totalPrice), 0);
   const ordersByCustomer = new Map<string, number>();
   for (const order of orders) {
     if (order.customerId) {

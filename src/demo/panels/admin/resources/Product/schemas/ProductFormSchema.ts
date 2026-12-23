@@ -18,7 +18,7 @@ import {
 /** Non-form product state fields, filled on create. */
 export function productCreateDefaults(): Record<string, unknown> {
   return {
-    brandId: '',
+    brandId: null,
     description: null,
     featured: false,
     type: null,
@@ -52,6 +52,8 @@ export function priceField(name: string, label: string, helperText?: string): Fi
     minValue: 0,
     maxValue: 99999999.99,
     pattern: /^\d{1,6}(\.\d{0,2})?$/,
+    prefix: '$',
+    step: 0.01,
     helperText,
   };
 }
@@ -125,7 +127,9 @@ export function productForm(hideBrand: boolean): FormSchemaDef {
             hiddenLabel: true,
             multiple: true,
             maxFiles: 5,
-            accept: ['image/jpeg'],
+            // PNG/WebP/etc. must work: jpeg-only rejected
+            // ordinary PNG product photos before upload.
+            accept: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'],
           },
         ],
       },

@@ -12,16 +12,16 @@ func TestQueryCollectionPagination(t *testing.T) {
 	if err != nil || !known {
 		t.Fatalf("known=%v err=%v", known, err)
 	}
-	if page.Total != 36 || len(page.Data) != 10 || page.Page != 2 || page.PerPage != 10 || page.TotalPages != 4 {
+	if page.Total != 72 || len(page.Data) != 10 || page.Page != 2 || page.PerPage != 10 || page.TotalPages != 8 {
 		t.Fatalf("page=%+v", page)
 	}
 	// Last page is partial; a page past the end is empty, not an error.
-	last, _, _ := QueryCollection(DefaultOrganizationID, "products", Query{Page: 4, PerPage: 10})
-	if len(last.Data) != 6 {
+	last, _, _ := QueryCollection(DefaultOrganizationID, "products", Query{Page: 8, PerPage: 10})
+	if len(last.Data) != 2 {
 		t.Fatalf("last page len=%d", len(last.Data))
 	}
 	past, _, _ := QueryCollection(DefaultOrganizationID, "products", Query{Page: 99, PerPage: 10})
-	if len(past.Data) != 0 || past.Total != 36 {
+	if len(past.Data) != 0 || past.Total != 72 {
 		t.Fatalf("past-end page=%+v", past)
 	}
 	// perPage above 100 is invalid, not capped; default is 25.
@@ -44,8 +44,8 @@ func TestQueryCollectionFilterSortSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page.Total != 25 {
-		t.Fatalf("delivered total=%d, want 25", page.Total)
+	if page.Total != 120 {
+		t.Fatalf("delivered total=%d, want 120", page.Total)
 	}
 	for _, raw := range page.Data {
 		if raw.(map[string]any)["status"] != "delivered" {
@@ -58,7 +58,7 @@ func TestQueryCollectionFilterSortSearch(t *testing.T) {
 	for _, raw := range page.Data {
 		prices = append(prices, raw.(map[string]any)["price"].(float64))
 	}
-	if !(prices[0] >= prices[1] && prices[1] >= prices[2]) || prices[0] != 886.56 {
+	if !(prices[0] >= prices[1] && prices[1] >= prices[2]) || prices[0] != 877.71 {
 		t.Fatalf("sort desc prices=%v", prices)
 	}
 	// Search: case-insensitive substring over record fields.
@@ -105,16 +105,16 @@ func TestPatchMerges(t *testing.T) {
 func TestRelation(t *testing.T) {
 	Reset(DefaultOrganizationID)
 	// FK convention: orders.customerId == customer id.
-	page, known, err := Relation(DefaultOrganizationID, "customers", "customer_1", "orders", Query{})
+	page, known, err := Relation(DefaultOrganizationID, "customers", "customer_96", "orders", Query{})
 	if err != nil || !known {
 		t.Fatalf("known=%v err=%v", known, err)
 	}
-	if page.Total != 1 || page.Data[0].(map[string]any)["id"] != "order_47" {
+	if page.Total != 4 {
 		t.Fatalf("customer orders=%+v", page)
 	}
 	// Parent id-array: customers.addressIds lists the addresses.
 	page, known, _ = Relation(DefaultOrganizationID, "customers", "customer_1", "addresses", Query{})
-	if !known || page.Total != 1 || page.Data[0].(map[string]any)["id"] != "address_20" {
+	if !known || page.Total != 2 || page.Data[0].(map[string]any)["id"] != "address_20" {
 		t.Fatalf("customer addresses=%+v known=%v", page, known)
 	}
 	// Child id-array: users.teamIds contains the team id.
@@ -124,8 +124,8 @@ func TestRelation(t *testing.T) {
 		t.Fatalf("team users=%+v known=%v", page, known)
 	}
 	// Pagination applies to relations too.
-	page, _, _ = Relation(DefaultOrganizationID, "customers", "customer_1", "orders", Query{PerPage: 1, Page: 2})
-	if page.Total != 1 || len(page.Data) != 0 || page.TotalPages != 1 {
+	page, _, _ = Relation(DefaultOrganizationID, "customers", "customer_96", "orders", Query{PerPage: 1, Page: 2})
+	if page.Total != 4 || len(page.Data) != 1 || page.TotalPages != 4 {
 		t.Fatalf("relation page 2=%+v", page)
 	}
 	// Unknown parent collection, relation, or parent record: not known.
@@ -143,7 +143,7 @@ func TestRelation(t *testing.T) {
 func TestStatsAndGroupStats(t *testing.T) {
 	Reset(DefaultOrganizationID)
 	counts := Stats(DefaultOrganizationID)
-	if len(counts) != 23 || counts["products"] != 36 || counts["orders"] != 80 {
+	if len(counts) != 23 || counts["products"] != 72 || counts["orders"] != 320 {
 		t.Fatalf("stats=%v", counts)
 	}
 	groups, known, err := GroupStats(DefaultOrganizationID, "orders", "status", "totalPrice")
@@ -154,7 +154,7 @@ func TestStatsAndGroupStats(t *testing.T) {
 	for _, g := range groups {
 		byValue[g.Value.(string)] = g
 	}
-	if byValue["delivered"].Count != 25 || byValue["new"].Count != 17 {
+	if byValue["delivered"].Count != 120 || byValue["new"].Count != 66 {
 		t.Fatalf("groups=%+v", groups)
 	}
 	if byValue["delivered"].Sum == nil || *byValue["delivered"].Sum <= 0 {
@@ -285,7 +285,7 @@ func TestIncludeLabelsBatchedAndProjected(t *testing.T) {
 		Include: []string{"project", "assignee"},
 		Fields:  []string{"title", "status", "projectId", "assignedTo"},
 	})
-	if err != nil || !known || len(page.Data) != 10 || page.Total != 60 {
+	if err != nil || !known || len(page.Data) != 10 || page.Total != 180 {
 		t.Fatalf("known=%v err=%v rows=%d total=%d", known, err, len(page.Data), page.Total)
 	}
 	// 1 collection pass + 1 batched label pass for 10 rows.
@@ -348,7 +348,7 @@ func TestIncludeLabelsBatchedAndProjected(t *testing.T) {
 func TestOptionsAndBadgeCounts(t *testing.T) {
 	Reset(DefaultOrganizationID)
 	opts, total, known, err := Options(DefaultOrganizationID, "employees", "", 5, "")
-	if err != nil || !known || len(opts) != 5 || total != 40 {
+	if err != nil || !known || len(opts) != 5 || total != 80 {
 		t.Fatalf("opts=%d total=%d known=%v err=%v", len(opts), total, known, err)
 	}
 	// Query narrows by label substring.
@@ -406,11 +406,11 @@ func TestNonScalarFiltersMemory(t *testing.T) {
 	}); got != 3 {
 		t.Fatalf("multi IN total=%d, want 3", got)
 	}
-	// Seed-scale multi: delivered (25) + new (17).
+	// Seed-scale multi: delivered (120) + new (66).
 	if got := queryTotal(t, "orders", Query{
 		MultiFilters: map[string][]string{"status": {"delivered", "new"}},
-	}); got != 42 {
-		t.Fatalf("orders multi total=%d, want 42", got)
+	}); got != 186 {
+		t.Fatalf("orders multi total=%d, want 186", got)
 	}
 
 	// Number range, inclusive on both ends.
@@ -475,16 +475,16 @@ func TestNonScalarFiltersMemory(t *testing.T) {
 		}
 	}
 
-	// Relation listings share the same predicates: order_47 is the
-	// one shipped order of customer_1.
-	page, known, err := Relation(DefaultOrganizationID, "customers", "customer_1", "orders", Query{
+	// Relation listings share the same predicates: customer_96
+	// has one shipped and one new order, none cancelled.
+	page, known, err := Relation(DefaultOrganizationID, "customers", "customer_96", "orders", Query{
 		MultiFilters: map[string][]string{"status": {"shipped", "new"}},
 	})
-	if err != nil || !known || page.Total != 1 {
+	if err != nil || !known || page.Total != 2 {
 		t.Fatalf("relation multi total=%d known=%v err=%v", page.Total, known, err)
 	}
-	page, _, _ = Relation(DefaultOrganizationID, "customers", "customer_1", "orders", Query{
-		MultiFilters: map[string][]string{"status": {"delivered", "new"}},
+	page, _, _ = Relation(DefaultOrganizationID, "customers", "customer_96", "orders", Query{
+		MultiFilters: map[string][]string{"status": {"cancelled"}},
 	})
 	if page.Total != 0 {
 		t.Fatalf("relation multi excluding total=%d, want 0", page.Total)
@@ -621,14 +621,14 @@ func TestCollectionStatsMemory(t *testing.T) {
 		Mins: []string{"createdAt"}, Maxs: []string{"createdAt"},
 		GroupBy: []string{"status"},
 	})
-	if err != nil || !known || result.Count != 42 ||
-		result.Groups["status"]["delivered"] != 25 ||
-		result.Groups["status"]["new"] != 17 ||
-		math.Abs(result.Sums["totalPrice"]-81661.59) > 0.01 ||
+	if err != nil || !known || result.Count != 186 ||
+		result.Groups["status"]["delivered"] != 120 ||
+		result.Groups["status"]["new"] != 66 ||
+		math.Abs(result.Sums["totalPrice"]-490332.45) > 0.01 ||
 		result.Avgs["totalPrice"] == nil ||
-		math.Abs(*result.Avgs["totalPrice"]-result.Sums["totalPrice"]/42) > 0.01 ||
-		result.Mins["createdAt"] != "2025-02-02T07:03:11.000Z" ||
-		result.Maxs["createdAt"] != "2026-01-12T06:59:18.000Z" {
+		math.Abs(*result.Avgs["totalPrice"]-result.Sums["totalPrice"]/186) > 0.01 ||
+		result.Mins["createdAt"] == nil || result.Maxs["createdAt"] == nil ||
+		result.Mins["createdAt"].(string) >= result.Maxs["createdAt"].(string) {
 		t.Fatalf("orders stats=%+v known=%v err=%v", result, known, err)
 	}
 
@@ -736,7 +736,7 @@ func TestQueryInputBounds(t *testing.T) {
 	// Page near MaxInt: empty page with correct totals, no overflow.
 	page, known, err := QueryCollection(DefaultOrganizationID, "products",
 		Query{Page: math.MaxInt, PerPage: 100})
-	if err != nil || !known || len(page.Data) != 0 || page.Total != 36 {
+	if err != nil || !known || len(page.Data) != 0 || page.Total != 72 {
 		t.Fatalf("huge page: known=%v err=%v page=%+v", known, err, page)
 	}
 	// The SQL offset saturates instead of wrapping negative.

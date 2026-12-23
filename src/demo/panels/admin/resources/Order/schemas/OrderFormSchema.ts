@@ -184,6 +184,8 @@ export function orderItemsField(): FieldDef {
         kind: 'number',
         label: 'Unit price',
         disabled: true,
+        prefix: '$',
+        step: 0.01,
         minValue: 0,
         maxValue: 99999999.99,
       },

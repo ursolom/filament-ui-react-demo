@@ -33,7 +33,13 @@ export default function App() {
   const panelId = panelIdForPath(pathname);
   useEffect(() => {
     if (!panelId) return;
-    const segment = pathname.split('/').filter(Boolean).pop() ?? 'dashboard';
+    const segments = pathname.split('/').filter(Boolean);
+    let segment = segments.pop() ?? 'dashboard';
+    // Record ids / tenant ids are not page titles.
+    if (segment.includes('_') || segment === 'edit' || segment === 'create') {
+      segment = segments.pop() ?? segment;
+    }
+    if (segment === 'admin' || segment === 'app') segment = 'dashboard';
     document.title = `${segment.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())} - Filament Demo`;
   }, [pathname, panelId]);
   useEffect(() => {

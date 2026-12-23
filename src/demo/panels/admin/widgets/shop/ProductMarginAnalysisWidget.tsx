@@ -8,6 +8,7 @@ export function ProductMarginAnalysisWidget({ products }: { products: DemoRecord
   return (
     <ScatterChartWidget
       heading="Product Margin Analysis"
+      options={{ legend: false }}
       data={{
         datasets: [
           {

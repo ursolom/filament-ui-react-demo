@@ -91,8 +91,8 @@ export const PostResource: ResourceDef = {
             name: 'image',
             kind: 'file',
             hiddenLabel: true,
-            // Media collection `post-images`: single file, JPEG only.
-            accept: ['image/jpeg'],
+            // Media collection `post-images`: single file.
+            accept: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'],
             maxFiles: 1,
           },
         ],

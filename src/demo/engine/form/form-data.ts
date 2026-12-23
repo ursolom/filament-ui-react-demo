@@ -182,6 +182,12 @@ export function coerceData(fields: FieldDef[], data: FormData): FormData {
     let value = data[field.name];
     if (field.kind === 'number' || field.integer) {
       value = isEmpty(value) ? null : Number(value);
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        // Money fields (step 0.01) persist exact cents, never
+        // 12.345 or float dust; integer fields persist integers.
+        if (field.integer) value = Math.trunc(value);
+        else if (field.step === 0.01) value = Math.round(value * 100) / 100;
+      }
     } else if (field.kind === 'file') {
       if (Array.isArray(value)) {
         value = (value as UploadedFileItem[]).map(storedFileValue);
