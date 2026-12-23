@@ -6,18 +6,15 @@ exactly as an external consumer would: every component, layout, state and
 style import comes from `filament-ui-react` subpaths. Demo resources, pages,
 widgets and seed data live here; library code lives in the package repo.
 
-## Package dependency (interim)
+## Package dependency
 
-The package is not on npm yet (first publish will be v1.0.0). Until then this
-repo depends on a vendored tarball:
+[`filament-ui-react`](https://www.npmjs.com/package/filament-ui-react) is
+published on npm; this repo consumes it from the registry like any external
+consumer:
 
 ```json
-"filament-ui-react": "file:./packages/filament-ui-react-0.1.0.tgz"
+"filament-ui-react": "^0.1.0"
 ```
-
-At v1 publish, switch that one line to `"filament-ui-react": "^1.0.0"` and
-delete `packages/`. Refresh the tarball from the package repo with
-`bun run build:package && npm pack` and copy the `.tgz` into `packages/`.
 
 ## Run
 
