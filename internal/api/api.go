@@ -171,6 +171,11 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 		})
 	case match(seg, "uploads"), match(seg, "uploads", "init"):
 		only(w, r, http.MethodPost, uploadInit)
+	case match(seg, "uploads", "cloudinary", "sign"):
+		// Signed direct-to-Cloudinary uploads (cloudinary.go).
+		// Not public: Dispatch already required a session and
+		// scoped the tenant above.
+		only(w, r, http.MethodPost, cloudinarySign)
 	case len(seg) == 2 && seg[0] == "uploads":
 		switch r.Method {
 		case http.MethodGet:
@@ -301,6 +306,7 @@ func stateGone(w http.ResponseWriter) {
 			"DELETE /api/uploads/{id}",
 			"GET /api/uploads/{id}/preview",
 			"GET /api/uploads/{id}/download",
+			"POST /api/uploads/cloudinary/sign",
 		},
 	})
 }
