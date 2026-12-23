@@ -294,3 +294,53 @@ func TestUploadValidationAndAuth(t *testing.T) {
 		t.Fatalf("status after abort: %d, want 404", rec.Code)
 	}
 }
+
+// TestUploadResumeInitReturnsExistingSession: the package
+// transport re-POSTs init with its persisted sessionId after an
+// interruption/reload. That must answer the existing session
+// (received chunks intact), not open a second empty one; a
+// mismatched declaration is 409, a gone session 404 (the client
+// then starts fresh), and another tenant's id is 404.
+func TestUploadResumeInitReturnsExistingSession(t *testing.T) {
+	useTestUploads(t)
+	data := "0123456789ab"
+	id := initUploadAPI(t, data)
+	if rec := putChunkAPI(t, id, 0, "0123"); rec.Code != 200 {
+		t.Fatalf("chunk 0: %d %s", rec.Code, rec.Body)
+	}
+
+	resume := fmt.Sprintf(
+		`{"filename":"notes.txt","size":%d,"mimeType":"text/plain","chunkSize":4,"checksum":%q,"sessionId":%q}`,
+		len(data), uploadSHA256(data), id)
+	rec := do(http.MethodPost, "/api/uploads", resume)
+	if rec.Code != 200 {
+		t.Fatalf("resume-init: %d %s", rec.Code, rec.Body)
+	}
+	snapshot := decode(t, rec)
+	if snapshot["uploadId"] != id || snapshot["receivedBytes"] != float64(4) {
+		t.Fatalf("resume-init snapshot=%v, want same id with 4 received bytes", snapshot)
+	}
+	received, _ := snapshot["receivedChunks"].([]any)
+	if len(received) != 1 || received[0] != float64(0) {
+		t.Fatalf("resume-init receivedChunks=%v, want [0]", snapshot["receivedChunks"])
+	}
+
+	// Same session, wrong declared size: conflict, not a new session.
+	mismatch := fmt.Sprintf(
+		`{"filename":"notes.txt","size":99,"mimeType":"text/plain","chunkSize":4,"sessionId":%q}`, id)
+	if rec := do(http.MethodPost, "/api/uploads", mismatch); rec.Code != 409 {
+		t.Fatalf("resume-init size mismatch: %d %s, want 409", rec.Code, rec.Body)
+	}
+	// Gone session: 404 so the client restarts fresh.
+	gone := fmt.Sprintf(
+		`{"filename":"notes.txt","size":%d,"mimeType":"text/plain","chunkSize":4,"sessionId":%q}`,
+		len(data), strings.Repeat("0", 32))
+	if rec := do(http.MethodPost, "/api/uploads", gone); rec.Code != 404 {
+		t.Fatalf("resume-init gone session: %d %s, want 404", rec.Code, rec.Body)
+	}
+	// Another tenant cannot resume (or probe) the session.
+	globex := loginAs(t, "admin@globex.example.com")
+	if rec := doCookie(http.MethodPost, "/api/uploads", resume, globex); rec.Code != 404 {
+		t.Fatalf("cross-tenant resume-init: %d %s, want 404", rec.Code, rec.Body)
+	}
+}

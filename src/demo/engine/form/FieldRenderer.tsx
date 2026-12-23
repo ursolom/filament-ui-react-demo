@@ -1,6 +1,6 @@
 /** Renders one descriptor field kind via the Phase 3 forms components. */
 
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Button } from 'filament-ui-react/components/primitives';
 import {
   Builder,
@@ -41,6 +41,7 @@ import {
   optionsFor,
 } from './form-data';
 import { fetchOptions } from '../../lib/data-api';
+import { demoResumableUpload } from '../../lib/resumable-upload';
 import { validateFields } from './validation';
 
 /**
@@ -159,7 +160,13 @@ export function FieldRenderer({ field, data, errors, ctx, operation, onChange, p
   // currently selected option(s) are prepended from the local
   // store so the closed control always shows its label, and a
   // failed fetch falls back to the local options.
-  const relationOptions = field.relation
+  // Stable loader identity: Select loads async options on mount to
+  // resolve the selected label, and a new function per render would
+  // refetch in a loop. Latest closure lives in a ref.
+  const relationLoaderRef = useRef<
+    ((query: string) => Promise<unknown>) | undefined
+  >(undefined);
+  relationLoaderRef.current = field.relation
     ? async (query: string) => {
         const fetched = await fetchOptions(
           field.relation!.collection,
@@ -175,6 +182,13 @@ export function FieldRenderer({ field, data, errors, ctx, operation, onChange, p
         return [...selected, ...fetched.filter((o) => !seen.has(o.value))];
       }
     : undefined;
+  const relationOptions = useCallback(
+    (query: string) =>
+      relationLoaderRef.current
+        ? (relationLoaderRef.current(query) as Promise<never>)
+        : Promise.resolve([] as never),
+    [],
+  );
 
   switch (field.kind) {
     case 'hidden':
@@ -238,7 +252,7 @@ export function FieldRenderer({ field, data, errors, ctx, operation, onChange, p
               : ((value as string | null) ?? null)
           }
           onChange={(v) => set(v)}
-          options={relationOptions ?? options}
+          options={field.relation ? relationOptions : options}
           multiple={field.multiple || field.kind === 'multiselect'}
           searchable={field.searchable ?? Boolean(field.relation)}
           searchDebounce={300}
@@ -358,6 +372,12 @@ export function FieldRenderer({ field, data, errors, ctx, operation, onChange, p
         />
       );
     case 'file':
+      // Every demo file field (Product images, Post image,
+      // Expense receipt) uploads for real through the resumable
+      // chunked endpoints; the package renders progress plus
+      // pause/resume/cancel/retry and the interrupted-session
+      // banner. See lib/resumable-upload.ts for chunk size,
+      // auth/tenant and the persisted storage key.
       return (
         <FileUpload
           {...base}
@@ -366,6 +386,8 @@ export function FieldRenderer({ field, data, errors, ctx, operation, onChange, p
           multiple={field.multiple || (field.maxFiles ?? 1) > 1}
           accept={field.accept}
           maxFiles={field.maxFiles}
+          reorderable={field.multiple || (field.maxFiles ?? 1) > 1}
+          upload={demoResumableUpload()}
         />
       );
     case 'repeater': {

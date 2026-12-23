@@ -159,6 +159,15 @@ export interface ResourceDef {
   createHeaderActions?: DemoActionDef[];
   /** Defaults merged on create (status etc.). */
   createDefaults?: (ctx: DemoCtx) => Record<string, unknown>;
+  /**
+   * Extra edit-form data not on the record itself (relationship
+   * repeater rows: order items, expense lines). Merged over the
+   * record-derived initial data.
+   */
+  fillEditData?: (
+    ctx: DemoCtx,
+    record: DemoRecord,
+  ) => Record<string, unknown>;
   /** Transform form data before persisting (derived totals, slug…). */
   beforeSave?: (
     ctx: DemoCtx,
@@ -209,9 +218,18 @@ export const BLOCKED_DELETE_MESSAGE =
 
 export function recordTitle(def: ResourceDef, record: DemoRecord): string {
   const value = record[def.recordTitleField];
-  return value === null || value === undefined || value === ''
-    ? `#${record.id}`
-    : String(value);
+  // No title attribute (LeaveRequest/Timesheet): Filament falls back
+  // to "{Model label} #{key}", never the raw internal id string.
+  if (
+    value === null ||
+    value === undefined ||
+    value === '' ||
+    String(value) === record.id
+  ) {
+    const key = record.id.replace(/^[a-z_]+_/, '');
+    return `${def.modelLabel} #${key}`;
+  }
+  return String(value);
 }
 
 export function resourceBasePath(def: ResourceDef): string {

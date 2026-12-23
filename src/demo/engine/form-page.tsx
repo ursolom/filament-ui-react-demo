@@ -10,7 +10,7 @@ import {
   CreateRecordPage,
   EditRecordPage,
 } from 'filament-ui-react/components/panels';
-import { isSoftDeletable } from 'filament-ui-react/state';
+import { flushMutations, isSoftDeletable } from 'filament-ui-react/state';
 import {
   type DemoCtx,
   type DemoRecord,
@@ -55,7 +55,7 @@ function ResourceCreatePageInner({
   const [data, setData] = useState<FormData>(() => initialData(schema));
   const [errors, setErrors] = useState<FormErrors>({});
 
-  const submit = ({ createAnother }: { createAnother: boolean }) => {
+  const submit = async ({ createAnother }: { createAnother: boolean }) => {
     const fields = allFields(schema);
     const validation = validateFields(fields, data, ctx, {
       collection: def.collection,
@@ -67,6 +67,9 @@ function ResourceCreatePageInner({
       return;
     }
     const saved = saveRecord(def, ctx, data, 'create');
+    // Persist before navigating: the edit/view route fetches the
+    // record from the API and would 404 on the debounced sync.
+    await flushMutations();
     ctx.toast({ title: 'Created', status: 'success' });
     if (createAnother) {
       setData(initialData(schema));
@@ -102,7 +105,14 @@ function ResourceCreatePageInner({
                   errors={errors}
                   ctx={ctx}
                   operation="create"
-                  onChange={(patch) => setData((d) => ({ ...d, ...patch }))}
+                  onChange={(patch) => {
+                    setData((d) => ({ ...d, ...patch }));
+                    setErrors((e) => {
+                      const next = { ...e };
+                      for (const key of Object.keys(patch)) delete next[key];
+                      return next;
+                    });
+                  }}
                 />
               ),
               validate: () => {
@@ -126,7 +136,14 @@ function ResourceCreatePageInner({
             errors={errors}
             ctx={ctx}
             operation="create"
-            onChange={(patch) => setData((d) => ({ ...d, ...patch }))}
+            onChange={(patch) => {
+                    setData((d) => ({ ...d, ...patch }));
+                    setErrors((e) => {
+                      const next = { ...e };
+                      for (const key of Object.keys(patch)) delete next[key];
+                      return next;
+                    });
+                  }}
           />
         )
       }
@@ -159,9 +176,10 @@ function ResourceEditPageInner({
   record: DemoRecord;
 }) {
   const base = resourceBasePath(def);
-  const [data, setData] = useState<FormData>(() =>
-    initialData(def.form, record),
-  );
+  const [data, setData] = useState<FormData>(() => ({
+    ...initialData(def.form, record),
+    ...(def.fillEditData ? def.fillEditData(ctx, record) : {}),
+  }));
   const [errors, setErrors] = useState<FormErrors>({});
 
   const headerActions: ActionDef<DemoRecord>[] = dedupeActions([
@@ -210,7 +228,14 @@ function ResourceEditPageInner({
           errors={errors}
           ctx={ctx}
           operation="edit"
-          onChange={(patch) => setData((d) => ({ ...d, ...patch }))}
+          onChange={(patch) => {
+                    setData((d) => ({ ...d, ...patch }));
+                    setErrors((e) => {
+                      const next = { ...e };
+                      for (const key of Object.keys(patch)) delete next[key];
+                      return next;
+                    });
+                  }}
         />
       }
       relationManagers={
@@ -223,7 +248,7 @@ function ResourceEditPageInner({
           />
         ) : undefined
       }
-      onSubmit={() => {
+      onSubmit={async () => {
         const validation = validateFields(allFields(def.form), data, ctx, {
           collection: def.collection,
           recordId: record.id,
@@ -238,6 +263,7 @@ function ResourceEditPageInner({
           return;
         }
         saveRecord(def, ctx, data, 'edit', record);
+        await flushMutations();
         ctx.toast({ title: 'Saved', status: 'success' });
       }}
       onCancel={() => ctx.navigate(base)}

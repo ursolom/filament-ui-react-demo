@@ -431,6 +431,19 @@ export const ExpenseResource: ResourceDef = {
       { description: '', quantity: 1, unitPrice: 0, amount: 0, date: today() },
     ],
   }),
+  // Same relationship-repeater hydration as Order items.
+  fillEditData: (ctx, record) => ({
+    expenseLines: ctx
+      .all('expenseLines')
+      .filter((line) => line.expenseId === record.id)
+      .map((line) => ({
+        description: line.description,
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+        amount: line.amount,
+        date: line.date,
+      })),
+  }),
   beforeSave: (_ctx, data, operation) => {
     const { policyNotice: _policyNotice, ...rest } = data;
     const lines = normaliseLines(data.expenseLines);

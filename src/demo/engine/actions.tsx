@@ -66,15 +66,34 @@ export function toActionDef(
     modal:
       def.form || def.requiresConfirmation || def.modalHeading
         ? {
+            // Delete confirmations follow Filament: "Delete {title}"
+            // / "Delete selected records" with a Delete submit, not
+            // the bare action label + generic Confirm.
             heading:
               typeof def.modalHeading === 'function'
                 ? def.modalHeading(undefined)
-                : (def.modalHeading ?? labelOf(undefined)),
+                : (def.modalHeading ??
+                  (def.name === 'delete' && def.requiresConfirmation
+                    ? opts.bulk
+                      ? 'Delete selected records'
+                      : (record?: DemoRecord) =>
+                          `Delete ${String(
+                            record?.name ??
+                              record?.title ??
+                              record?.number ??
+                              record?.expenseNumber ??
+                              'record',
+                          )}`
+                    : labelOf(undefined))),
             description: def.modalDescription,
             icon: def.modalIcon,
             width: def.modalWidth,
             slideOver: def.slideOver,
-            submitLabel: def.submitLabel,
+            submitLabel:
+              def.submitLabel ??
+              (def.name === 'delete' && def.requiresConfirmation
+                ? 'Delete'
+                : undefined),
             extraActions: def.extraModalActions?.map((extra) => ({
               name: extra.name,
               label: extra.label,
