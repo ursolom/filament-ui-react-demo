@@ -511,3 +511,40 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+/* Mobile / RTL hardening for demo-owned surfaces (package shell
+   handles its own responsive layout). Logical properties only,
+   so dir="rtl" mirrors without extra rules. */
+.fi-demo-subnav {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fi-demo-subnav-item {
+  white-space: nowrap;
+}
+.fi-demo-auth {
+  padding-inline: 1rem;
+  box-sizing: border-box;
+}
+.fi-demo-auth-form {
+  inline-size: min(22rem, 100%);
+  min-width: 0;
+}
+.fi-demo-widget-full,
+.fi-demo-features-card,
+.fi-demo-skeleton-card {
+  min-width: 0;
+  overflow-x: auto;
+}
+@media (max-width: 40rem) {
+  .fi-demo-page-heading {
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+  }
+  .fi-demo-features-header {
+    flex-wrap: wrap;
+  }
+  .fi-demo-progress-track {
+    inline-size: 4rem;
+  }
+}

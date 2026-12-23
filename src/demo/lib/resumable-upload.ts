@@ -169,6 +169,9 @@ export function demoUpload(): ResumableUploadAdapter {
     signUrl: `${API_BASE}/api/uploads/cloudinary/sign`,
     chunkSize,
     checksum: true,
+    // Session cookie must ride the signing request even when
+    // the API is cross-origin (split deployment).
+    credentials: 'include',
   });
   const local = demoResumableUpload();
   const base = `${API_BASE}/api/uploads`;
@@ -204,9 +207,15 @@ export function demoUpload(): ResumableUploadAdapter {
           ...(ctx.chunkChecksum ? { 'X-Chunk-Sha256': ctx.chunkChecksum } : {}) },
       });
       ctx.onChunkProgress(ctx.chunk.size);
-      return body;
+      // Never return the raw snapshot: its uploadId would
+      // overwrite the wrapper's prefixed session id in the
+      // controller, routing later chunks to Cloudinary.
+      return { uploadedBytes: body.uploadedBytes, uploadedChunks: body.uploadedChunks };
     },
-    async status(ctx) { return json(`${base}/${ctx.sessionId}`, { signal: ctx.signal }); },
+    async status(ctx) {
+      const body = await json(`${base}/${ctx.sessionId}`, { signal: ctx.signal });
+      return { uploadedBytes: body.uploadedBytes, uploadedChunks: body.uploadedChunks };
+    },
     async complete(ctx) {
       const body = await json(`${base}/${ctx.sessionId}/complete`, {
         method: 'POST', signal: ctx.signal,
@@ -238,7 +247,13 @@ export function demoUpload(): ResumableUploadAdapter {
         const id = typeof state === 'string' ? state : state.sessionId ?? '';
         return { ...(typeof state === 'object' ? state : {}), sessionId: `cloudinary:${id}` };
       } catch (error) {
-        if (!String(error).includes('503')) throw error;
+        // AdapterHttpError carries the status separately; its
+        // message is the server's error text, not "503".
+        const status = (error as { status?: unknown })?.status;
+        const unconfigured =
+          status === 503 ||
+          /not configured/i.test(String(error));
+        if (!unconfigured) throw error;
         const state = await localAdapter.init(ctx);
         const id = typeof state === 'string' ? state : state.sessionId ?? '';
         return { ...(typeof state === 'object' ? state : {}), sessionId: `local:${id}` };

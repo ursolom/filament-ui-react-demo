@@ -177,6 +177,7 @@ const expenseLinesField = (hiddenLabel: boolean): FieldDef => ({
       label: 'Unit price',
       required: true,
       prefix: '$',
+          step: 0.01,
       minValue: 0,
       maxValue: 99999999.99,
       onChangeDerive: (value, data) => ({
@@ -188,6 +189,7 @@ const expenseLinesField = (hiddenLabel: boolean): FieldDef => ({
       kind: 'number',
       label: 'Amount',
       prefix: '$',
+          step: 0.01,
       minValue: 0,
       maxValue: 99999999.99,
       disabled: true,
@@ -202,6 +204,7 @@ const expenseReviewFields: FieldDef[] = [
     kind: 'number',
     label: 'Total amount',
     prefix: '$',
+          step: 0.01,
     minValue: 0,
     maxValue: 99999999.99,
     disabled: true,
@@ -384,6 +387,7 @@ export const ExpenseResource: ResourceDef = {
     ...EXPENSE_STATUS.map((status) => ({
       id: status.value,
       label: status.label,
+      badgeColor: status.color,
       badge: (ctx: DemoCtx) =>
         ctx.all('expenses').filter((r) => r.status === status.value).length,
       filter: (record: DemoRecord) => record.status === status.value,

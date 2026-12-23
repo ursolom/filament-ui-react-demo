@@ -7,6 +7,7 @@ export function UtilizationRateWidget({ utilizationByMonth }: { utilizationByMon
   return (
     <LineChartWidget
       heading="Utilization Rate"
+      options={{ legend: false }}
       data={{
         labels: monthLabels(),
         datasets: [

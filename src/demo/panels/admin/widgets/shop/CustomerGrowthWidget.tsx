@@ -31,6 +31,7 @@ export function CustomerGrowthWidget({ customers }: { customers: DemoRecord[] })
   return (
     <LineChartWidget
       heading="Customer Growth"
+      options={{ legend: false }}
       data={{
         labels: monthLabels(),
         datasets: [

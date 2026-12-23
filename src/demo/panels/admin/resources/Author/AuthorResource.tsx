@@ -35,8 +35,20 @@ export const AuthorResource: ResourceDef = {
             unique: true,
           },
           { name: 'bio', kind: 'rich', label: 'Bio', span: 'full' },
-          { name: 'githubHandle', label: 'GitHub handle', kind: 'text', maxLength: 255 },
-          { name: 'twitterHandle', label: 'Twitter handle', kind: 'text', maxLength: 255 },
+          {
+            name: 'githubHandle',
+            label: 'GitHub handle',
+            kind: 'text',
+            maxLength: 255,
+            prefix: 'github.com/',
+          },
+          {
+            name: 'twitterHandle',
+            label: 'Twitter handle',
+            kind: 'text',
+            maxLength: 255,
+            prefix: '@',
+          },
         ],
       },
     ],
@@ -113,8 +125,12 @@ export const AuthorResource: ResourceDef = {
   beforeSave: (_ctx, data) => ({
     ...data,
     bio: blankToNull(data.bio),
-    githubHandle: blankToNull(data.githubHandle),
-    twitterHandle: blankToNull(data.twitterHandle),
+    githubHandle: blankToNull(
+      String(data.githubHandle ?? '').replace(/^https?:\/\/(www\.)?github\.com\//, '').replace(/^@/, ''),
+    ),
+    twitterHandle: blankToNull(
+      String(data.twitterHandle ?? '').replace(/^https?:\/\/(www\.)?(x|twitter)\.com\//, '').replace(/^@/, ''),
+    ),
   }),
 
   // §7 AuthorExporter columns. TODO-VERIFY: descriptor column names

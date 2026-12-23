@@ -1,22 +1,28 @@
-/** Panel 404 page. */
+/** Panel error page (403/404) rendered inside the panel shell via
+ * the package ErrorPage embedded mode: status, message, way back —
+ * without nesting the standalone simple layout in the shell. */
 
-import { Button } from 'filament-ui-react/components/primitives';
-import { Section } from 'filament-ui-react/components/schemas';
+import { ErrorPage } from 'filament-ui-react/components/panels';
 import { type Navigate } from 'filament-ui-react/layout';
 
 export function NotFoundPage({
   navigate,
   backHref,
   backLabel,
+  status = 404,
 }: {
   navigate: Navigate;
   backHref: string;
   backLabel: string;
+  status?: number;
 }) {
   return (
-    <Section heading="Page not found">
-      <p>The page you are looking for does not exist.</p>
-      <Button onClick={() => navigate(backHref)}>{backLabel}</Button>
-    </Section>
+    <ErrorPage
+      embedded
+      status={status}
+      homeUrl={null}
+      homeLabel={backLabel}
+      onHome={() => navigate(backHref)}
+    />
   );
 }

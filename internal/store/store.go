@@ -209,7 +209,55 @@ func ensureLoaded() {
 func seed() Envelope {
 	var e Envelope
 	_ = json.Unmarshal(seedJSON, &e)
-	return normalizeEnvelope(e)
+	return normalizeEnvelope(rebaseSeedDates(e, time.Now().UTC()))
+}
+
+// rebaseSeedDates shifts every seeded date/datetime by the gap
+// between the seed file's seededAt anchor and now, so a fresh
+// seed/reset always looks current (flagged orders days old, not
+// months; dashboards bucket into the last 12 months) instead of
+// freezing at the calendar date seed.json was generated. Relative
+// offsets — ages, tenures, future-dated drafts — are preserved.
+// Only ISO date (YYYY-MM-DD) and datetime strings shift; ids,
+// slugs and free text never match those shapes.
+func rebaseSeedDates(e Envelope, now time.Time) Envelope {
+	anchorRaw, _ := e["seededAt"].(string)
+	anchor, err := time.Parse(time.RFC3339, anchorRaw)
+	if err != nil {
+		return e
+	}
+	shift := now.Sub(anchor)
+	if shift > -time.Hour && shift < time.Hour {
+		return e
+	}
+	var walk func(v any) any
+	walk = func(v any) any {
+		switch value := v.(type) {
+		case map[string]any:
+			for key, item := range value {
+				value[key] = walk(item)
+			}
+			return value
+		case []any:
+			for i, item := range value {
+				value[i] = walk(item)
+			}
+			return value
+		case string:
+			if parsed, err := time.Parse("2006-01-02T15:04:05.000Z", value); err == nil {
+				return parsed.Add(shift).UTC().Format("2006-01-02T15:04:05.000Z")
+			}
+			if parsed, err := time.Parse("2006-01-02", value); err == nil {
+				return parsed.Add(shift).UTC().Format("2006-01-02")
+			}
+			return value
+		default:
+			return v
+		}
+	}
+	walk(map[string]any(e))
+	e["seededAt"] = now.Format("2006-01-02T15:04:05.000Z")
+	return e
 }
 
 // Load returns the current envelope, seeding on first use. The map

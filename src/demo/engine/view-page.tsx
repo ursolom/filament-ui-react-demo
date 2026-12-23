@@ -53,9 +53,14 @@ function ResourceViewPageInner({
   ]);
   return (
     <ViewRecordPage<DemoRecord>
+      modelLabel={def.modelLabel}
+      modelLabelPlural={def.label}
+      recordTitle={recordTitle(def, record)}
+      listUrl={base}
       heading={recordTitle(def, record)}
       breadcrumbs={[
         { label: def.label, href: base },
+        { label: recordTitle(def, record) },
         { label: 'View' },
       ]}
       record={record}

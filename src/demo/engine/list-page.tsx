@@ -29,6 +29,7 @@ import {
 } from 'filament-ui-react/components/tables';
 import {
   type ColumnDef,
+  type DataTableProps,
   type FilterDef,
   type TableQueryState,
   getPathValue,
@@ -51,14 +52,15 @@ import {
   type StatDef,
 } from 'filament-ui-react/components/widgets';
 import { useSimulatedLoading } from '../lib/latency';
+import { recordInTenant } from '../lib/tenant-scope';
 import {
-  BLOCKED_DELETE_MESSAGE,
   type DemoCtx,
   type DemoRecord,
   type ResourceDef,
   resourceBasePath,
 } from '../types';
 import {
+  blockedDelete,
   dedupeActions,
   defaultBulkActions,
   defaultRecordActions,
@@ -99,7 +101,11 @@ function ResourceListPageInner({
   const [query, setQuery] = useState<TableQueryState | null>(null);
 
   const baseRecords = useMemo(() => {
-    let rows = ctx.all(def.collection, true);
+    // Tenant-scoped: tab badges/stats counted the other seeded
+    // tenant's rows merged into the local store.
+    let rows = ctx
+      .all(def.collection, true)
+      .filter((row) => recordInTenant(ctx, row, def.collection));
     if (def.scope) rows = rows.filter((r) => def.scope!(r, ctx));
     return rows;
     // ctx.state identity changes on every store mutation.
@@ -133,6 +139,8 @@ function ResourceListPageInner({
   const [serverAvailable, setServerAvailable] = useState(
     def.archetype !== 'manage',
   );
+  // Server total under the current query/tab, for select-all.
+  const [serverTotal, setServerTotal] = useState<number | null>(null);
   // Local store mutations (row/bulk actions) refetch the server
   // page + header stats so DTO rows do not go stale.
   const [reloadTick, setReloadTick] = useState(0);
@@ -176,6 +184,7 @@ function ResourceListPageInner({
           setServerAvailable(false);
           return { records: [], total: 0 };
         }
+        setServerTotal(page.total);
         return {
           // DTO rows merged over the local record so row actions
           // that read non-DTO fields keep working; DTO/label
@@ -463,8 +472,12 @@ function ResourceListPageInner({
       };
     });
 
-  const tableProps = {
+  const tableProps: DataTableProps<DemoRecord> = {
     isLoading: tableLoading,
+    emptyState: {
+      heading: `No ${def.label.toLowerCase()}`,
+      description: `There are no ${def.label.toLowerCase()} to display.`,
+    },
     // Client mode renders the local store; server mode ignores
     // records (dataSource pages drive the table + pagination).
     records: tableLoading || serverAvailable ? [] : records,
@@ -525,6 +538,57 @@ function ResourceListPageInner({
     onQueryChange: (next: TableQueryState) => {
       setQuery(next);
     },
+    // URL-synced table query, and server select-all-matching so
+    // bulk actions can cover every filtered row, not just the
+    // page: the handler returns the matching records and the
+    // table merges them into the selection.
+    syncQueryToUrl: true,
+    totalSelectableRecords: serverAvailable
+      ? (serverTotal ?? undefined)
+      : filteredForStats.length,
+    onSelectAllMatching: async () => {
+      if (!serverAvailable) return filteredForStats;
+      const mapped = mapTableQuery(
+        def.collection,
+        query ?? {
+          search: '',
+          columnSearch: {},
+          filters: {},
+          sortDirection: 'asc',
+          page: 1,
+          perPage: DEFAULT_PER_PAGE,
+        },
+        filters,
+      );
+      const all: DemoRecord[] = [];
+      let page = 1;
+      for (;;) {
+        const result = await fetchListPage(def.collection, {
+          page,
+          perPage: 100,
+          search: mapped.search,
+          sort: mapped.sort,
+          dir: mapped.dir,
+          filters: { ...mapped.filters, ...activeTabDef?.serverFilter },
+          include: includeFor(def.collection),
+          fields: listFieldsFor(
+            def.collection,
+            columnsRaw,
+            def.recordTitleField,
+          ),
+        });
+        if (!result) break;
+        all.push(
+          ...result.data.map((dto) => ({
+            ...(ctx.get(def.collection, dto.id) ?? {}),
+            ...dto,
+          })),
+        );
+        if (page >= result.totalPages) break;
+        page++;
+      }
+      return all;
+    },
   };
 
   const headerStatDefs =
@@ -545,6 +609,9 @@ function ResourceListPageInner({
       ...recordActions.filter(
         (a) => !['view', 'edit', 'delete'].includes(a.name),
       ),
+      // Blocked delete is demo-owned: the package default would
+      // confirm, call onDelete (warning) AND toast "Deleted".
+      ...(def.tableDeleteBlocked ? [blockedDelete(ctx)] : []),
       ...(def.infolist
         ? [
             {
@@ -577,6 +644,7 @@ function ResourceListPageInner({
         headerWidgets={headerWidgets}
         modelLabel={def.modelLabel}
         modelLabelPlural={def.label}
+        listUrl={base}
         form={(formCtx) => (
           <FormRenderer
             schema={def.form}
@@ -602,13 +670,9 @@ function ResourceListPageInner({
         onEdit={({ record, data }) => {
           if (record) saveRecord(def, ctx, data, 'edit', record);
         }}
+        canDelete={!def.tableDeleteBlocked}
         onDelete={({ record }) => {
-          if (!record) return;
-          if (def.tableDeleteBlocked) {
-            ctx.toast({ title: BLOCKED_DELETE_MESSAGE, status: 'warning' });
-            return;
-          }
-          ctx.store.remove(def.collection, record.id);
+          if (record) ctx.store.remove(def.collection, record.id);
         }}
         table={{
           ...tableProps,
@@ -631,6 +695,9 @@ function ResourceListPageInner({
 
   return (
     <ListRecordsPage<DemoRecord>
+      modelLabel={def.modelLabel}
+      modelLabelPlural={def.label}
+      listUrl={base}
       heading={def.label}
       breadcrumbs={[{ label: def.label, href: base }, { label: 'List' }]}
       headerActions={headerActions}
@@ -640,6 +707,7 @@ function ResourceListPageInner({
         label: tab.label,
         icon: tab.icon,
         badge: tabBadges?.[index],
+        badgeColor: tab.badgeColor,
       }))}
       activeTabId={activeTab}
       onTabChange={setActiveTab}

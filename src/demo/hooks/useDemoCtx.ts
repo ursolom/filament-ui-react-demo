@@ -46,10 +46,12 @@ export function useDemoCtx(navigate: Navigate): DemoCtx {
           userId: user.id,
           title: input.title,
           body: input.body ?? null,
-          status: null,
-          actions: null,
+          status: input.status ?? 'info',
+          actions: input.actions ?? null,
           readAt: null,
-        });
+          // Icon rides as an extra field (state type has none yet).
+          ...(input.icon ? { icon: input.icon } : {}),
+        } as never);
       },
     };
   }, [store, state, navigate, notifications]);

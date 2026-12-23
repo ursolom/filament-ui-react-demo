@@ -28,5 +28,11 @@ export interface DemoCtx {
     icon?: IconName;
   }) => void;
   /** Database notification to the session user (bell). */
-  notifyDb: (input: { title: string; body?: string; icon?: IconName }) => void;
+  notifyDb: (input: {
+    title: string;
+    body?: string;
+    icon?: IconName;
+    status?: 'success' | 'warning' | 'danger' | 'info' | 'gray';
+    actions?: { id: string; label: string; href: string }[];
+  }) => void;
 }

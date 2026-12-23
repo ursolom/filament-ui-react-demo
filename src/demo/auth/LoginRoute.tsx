@@ -41,11 +41,13 @@ export function LoginRoute({
     <AuthShell variant={panel === 'admin' ? 'demo' : 'production'}>
       <LoginPage
         logo={<span className="fi-demo-auth-logo">filament</span>}
-        initialValues={DEMO_LOGIN}
+        // Demo credentials prefill the admin panel only; the app
+        // panel is a production-style login with empty fields.
+        initialValues={panel === 'admin' ? DEMO_LOGIN : undefined}
         error={error}
         isSubmitting={submitting}
         registerUrl={panel === 'app' ? '/app/register' : undefined}
-        passwordResetUrl={panel === 'app' ? '/app/password-reset' : undefined}
+        passwordResetUrl={panel === 'app' ? '/app/password-reset' : '/admin/password-reset'}
         onSubmit={async (values) => {
           setError(undefined);
           setSubmitting(true);

@@ -1,4 +1,7 @@
-import { type IconName } from 'filament-ui-react/components/primitives';
+import {
+  type FilamentColor,
+  type IconName,
+} from 'filament-ui-react/components/primitives';
 import {
   type ColumnDef,
   type FilterDef,
@@ -47,6 +50,10 @@ export interface RelationManagerDef {
   canView?: boolean;
   /** false = delete blocked with the documented warning toast. */
   canDelete?: boolean;
+  /** Explicit associate/detach permission (defaults to whether
+   *  the associate/detach handlers exist and not read-only). */
+  canAssociate?: boolean;
+  canDetach?: boolean;
   /** Associate/attach existing records (many-to-many / hasMany). */
   associate?: {
     label?: string;
@@ -89,6 +96,8 @@ export interface ResourceTabDef {
   label: string;
   icon?: IconName;
   badge?: (ctx: DemoCtx) => string | number | undefined;
+  /** Tab badge colour (Filament getTabBadgeColor). */
+  badgeColor?: FilamentColor;
   /** Predicate over records; undefined = all. */
   filter?: (record: DemoRecord, ctx: DemoCtx) => boolean;
   /** Server equivalent of `filter` as exact-match fields, sent as

@@ -28,10 +28,7 @@ export function FlaggedOrdersWidget({ ctx, flagged }: { ctx: DemoCtx; flagged: D
             copyable: true,
             sortable: true,
             searchable: true,
-            formatState: (value) => {
-              const text = String(value ?? '');
-              return text.startsWith('ORD-') ? text : `ORD-${text}`;
-            },
+            formatState: (value) => String(value ?? ''),
           },
           {
             name: 'customer',

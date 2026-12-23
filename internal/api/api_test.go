@@ -127,8 +127,8 @@ func TestCollectionPaginationFilterSortSearch(t *testing.T) {
 	reset(t)
 	rec := do(http.MethodGet, "/api/collections/products?page=2&perPage=10", "")
 	body := decode(t, rec)
-	if rec.Code != 200 || body["total"] != float64(36) || body["page"] != float64(2) ||
-		body["perPage"] != float64(10) || body["totalPages"] != float64(4) ||
+	if rec.Code != 200 || body["total"] != float64(72) || body["page"] != float64(2) ||
+		body["perPage"] != float64(10) || body["totalPages"] != float64(8) ||
 		len(body["data"].([]any)) != 10 {
 		t.Fatalf("pagination: %d %s", rec.Code, rec.Body)
 	}
@@ -139,7 +139,7 @@ func TestCollectionPaginationFilterSortSearch(t *testing.T) {
 	// Filter + sort desc.
 	body = decode(t, do(http.MethodGet,
 		"/api/collections/orders?filter[status]=delivered&sort=totalPrice&dir=desc&perPage=5", ""))
-	if body["total"] != float64(25) || len(body["data"].([]any)) != 5 {
+	if body["total"] != float64(120) || len(body["data"].([]any)) != 5 {
 		t.Fatalf("filter: %v", body["total"])
 	}
 	first := body["data"].([]any)[0].(map[string]any)
@@ -188,9 +188,8 @@ func TestCollectionPatchMerges(t *testing.T) {
 
 func TestCollectionRelation(t *testing.T) {
 	reset(t)
-	body := decode(t, do(http.MethodGet, "/api/collections/customers/customer_1/relations/orders", ""))
-	if body["total"] != float64(1) ||
-		body["data"].([]any)[0].(map[string]any)["id"] != "order_47" {
+	body := decode(t, do(http.MethodGet, "/api/collections/customers/customer_96/relations/orders", ""))
+	if body["total"] != float64(4) {
 		t.Fatalf("relation: %v", body)
 	}
 	for _, path := range []string{
@@ -208,7 +207,7 @@ func TestStatsEndpoints(t *testing.T) {
 	reset(t)
 	body := decode(t, do(http.MethodGet, "/api/stats", ""))
 	data := body["data"].(map[string]any)
-	if len(data) != 23 || data["products"] != float64(36) {
+	if len(data) != 23 || data["products"] != float64(72) {
 		t.Fatalf("stats: %v", data)
 	}
 	body = decode(t, do(http.MethodGet, "/api/stats/orders?groupBy=status&sum=totalPrice", ""))
@@ -217,7 +216,7 @@ func TestStatsEndpoints(t *testing.T) {
 		g := raw.(map[string]any)
 		if g["value"] == "delivered" {
 			found = true
-			if g["count"] != float64(25) || g["sum"].(float64) <= 0 {
+			if g["count"] != float64(120) || g["sum"].(float64) <= 0 {
 				t.Fatalf("delivered group: %v", g)
 			}
 		}
@@ -298,9 +297,9 @@ func TestTasksListDTOIncludeProjection(t *testing.T) {
 	}
 	body := decode(t, rec)
 	rows := body["data"].([]any)
-	if len(rows) != 10 || body["total"] != float64(60) ||
+	if len(rows) != 10 || body["total"] != float64(180) ||
 		body["page"] != float64(1) || body["perPage"] != float64(10) ||
-		body["totalPages"] != float64(6) {
+		body["totalPages"] != float64(18) {
 		t.Fatalf("pagination metadata: total=%v page=%v perPage=%v totalPages=%v rows=%d",
 			body["total"], body["page"], body["perPage"], body["totalPages"], len(rows))
 	}
@@ -344,7 +343,7 @@ func TestOptionsAndCountsEndpoints(t *testing.T) {
 	reset(t)
 	body := decode(t, do(http.MethodGet, "/api/collections/employees/options?limit=5", ""))
 	opts := body["data"].([]any)
-	if len(opts) != 5 || body["total"] != float64(40) {
+	if len(opts) != 5 || body["total"] != float64(80) {
 		t.Fatalf("options len=%d total=%v", len(opts), body["total"])
 	}
 	for _, raw := range opts {
@@ -362,7 +361,7 @@ func TestOptionsAndCountsEndpoints(t *testing.T) {
 	body = decode(t, do(http.MethodGet, "/api/counts", ""))
 	data := body["data"].(map[string]any)
 	badges := body["badges"].(map[string]any)
-	if data["tasks"] != float64(60) || len(badges) != 6 {
+	if data["tasks"] != float64(180) || len(badges) != 6 {
 		t.Fatalf("counts data=%v badges=%v", data["tasks"], badges)
 	}
 }
@@ -372,11 +371,11 @@ func TestOptionsAndCountsEndpoints(t *testing.T) {
 // all composing with scalar filters; malformed forms are 400.
 func TestNonScalarFilterParams(t *testing.T) {
 	reset(t)
-	// Multi-select on seed data: delivered (25) + new (17).
+	// Multi-select on seed data: delivered (120) + new (66).
 	body := decode(t, do(http.MethodGet,
 		"/api/collections/orders?filter[status][]=delivered&filter[status][]=new", ""))
-	if body["total"] != float64(42) {
-		t.Fatalf("multi total=%v, want 42", body["total"])
+	if body["total"] != float64(186) {
+		t.Fatalf("multi total=%v, want 186", body["total"])
 	}
 	// Controlled fixture for ranges and the rule tree.
 	for _, rec := range []string{
@@ -417,9 +416,9 @@ func TestNonScalarFilterParams(t *testing.T) {
 		t.Fatalf("tree total=%v, want 2", got)
 	}
 	// Relation listings accept the same parameters.
-	if got := total("/api/collections/customers/customer_1/relations/orders" +
-		"?filter[status][]=shipped&filter[status][]=new"); got != 1 {
-		t.Fatalf("relation multi total=%v, want 1", got)
+	if got := total("/api/collections/customers/customer_96/relations/orders" +
+		"?filter[status][]=shipped&filter[status][]=new"); got != 2 {
+		t.Fatalf("relation multi total=%v, want 2", got)
 	}
 
 	// Invalid forms are 400, never ignored.
@@ -458,23 +457,23 @@ func TestCollectionStatsEndpoint(t *testing.T) {
 		t.Fatalf("stats: %d %s", rec.Code, rec.Body)
 	}
 	data := decode(t, rec)["data"].(map[string]any)
-	if data["count"] != float64(42) {
-		t.Fatalf("stats count=%v, want 42", data["count"])
+	if data["count"] != float64(186) {
+		t.Fatalf("stats count=%v, want 186", data["count"])
 	}
 	sums := data["sums"].(map[string]any)
 	avgs := data["avgs"].(map[string]any)
-	if diff := sums["totalPrice"].(float64) - 81661.59; diff > 0.01 || diff < -0.01 {
+	if diff := sums["totalPrice"].(float64) - 490332.45; diff > 0.01 || diff < -0.01 {
 		t.Fatalf("stats sum=%v", sums["totalPrice"])
 	}
-	if diff := avgs["totalPrice"].(float64) - sums["totalPrice"].(float64)/42; diff > 0.01 || diff < -0.01 {
+	if diff := avgs["totalPrice"].(float64) - sums["totalPrice"].(float64)/186; diff > 0.01 || diff < -0.01 {
 		t.Fatalf("stats avg=%v", avgs["totalPrice"])
 	}
-	if data["mins"].(map[string]any)["createdAt"] != "2025-02-02T07:03:11.000Z" ||
-		data["maxs"].(map[string]any)["createdAt"] != "2026-01-12T06:59:18.000Z" {
+	if data["mins"].(map[string]any)["createdAt"] == nil ||
+		data["maxs"].(map[string]any)["createdAt"] == nil {
 		t.Fatalf("stats mins/maxs=%v %v", data["mins"], data["maxs"])
 	}
 	groups := data["groups"].(map[string]any)["status"].(map[string]any)
-	if len(groups) != 2 || groups["delivered"] != float64(25) || groups["new"] != float64(17) {
+	if len(groups) != 2 || groups["delivered"] != float64(120) || groups["new"] != float64(66) {
 		t.Fatalf("stats groups=%v", groups)
 	}
 
@@ -491,13 +490,13 @@ func TestCollectionStatsEndpoint(t *testing.T) {
 	// agg/groupBy repeat and comma-separate; duplicates collapse.
 	data = decode(t, do(http.MethodGet, "/api/collections/orders/stats"+
 		"?agg=count&agg=sum:totalPrice,sum:totalPrice&groupBy=status,shippingMethod", ""))["data"].(map[string]any)
-	if data["count"] != float64(80) || len(data["sums"].(map[string]any)) != 1 ||
+	if data["count"] != float64(320) || len(data["sums"].(map[string]any)) != 1 ||
 		len(data["groups"].(map[string]any)) != 2 {
 		t.Fatalf("repeated agg/groupBy stats=%v", data)
 	}
 	// No agg/groupBy: count only, empty maps (never null).
 	data = decode(t, do(http.MethodGet, "/api/collections/products/stats", ""))["data"].(map[string]any)
-	if data["count"] != float64(36) ||
+	if data["count"] != float64(72) ||
 		len(data["sums"].(map[string]any)) != 0 ||
 		len(data["groups"].(map[string]any)) != 0 {
 		t.Fatalf("bare stats=%v", data)

@@ -59,9 +59,9 @@ func TestTenantIsolationIDOR(t *testing.T) {
 		t.Fatalf("demo session lacks organization: %s", rec.Body)
 	}
 
-	// List totals are per-organization (demo unchanged: 36).
-	if body := decode(t, do(http.MethodGet, "/api/collections/products?perPage=1", "")); body["total"] != float64(36) {
-		t.Fatalf("demo products total=%v, want 36", body["total"])
+	// List totals are per-organization (demo unchanged: 72).
+	if body := decode(t, do(http.MethodGet, "/api/collections/products?perPage=1", "")); body["total"] != float64(72) {
+		t.Fatalf("demo products total=%v, want 72", body["total"])
 	}
 	if body := decode(t, doCookie(http.MethodGet, "/api/collections/products?perPage=10", "", globex)); body["total"] != float64(1) {
 		t.Fatalf("globex products total=%v, want 1", body["total"])
@@ -121,14 +121,14 @@ func TestTenantIsolationIDOR(t *testing.T) {
 	if rec := do(http.MethodGet, "/api/collections/products/options?q=Globex", ""); strings.Contains(rec.Body.String(), "Globex") {
 		t.Fatalf("options leaked globex: %s", rec.Body)
 	}
-	if body := decode(t, do(http.MethodGet, "/api/stats", "")); body["data"].(map[string]any)["products"] != float64(36) {
+	if body := decode(t, do(http.MethodGet, "/api/stats", "")); body["data"].(map[string]any)["products"] != float64(72) {
 		t.Fatalf("demo stats products=%v", body["data"])
 	}
 	if body := decode(t, doCookie(http.MethodGet, "/api/counts", "", globex)); body["data"].(map[string]any)["orders"] != float64(1) || body["badges"].(map[string]any)["orders"] != float64(1) {
 		t.Fatalf("globex counts=%s", body)
 	}
-	if body := decode(t, do(http.MethodGet, "/api/collections/orders/stats?groupBy=status&agg=sum:totalPrice", "")); body["data"].(map[string]any)["count"] != float64(80) {
-		t.Fatalf("demo order stats count=%v, want 80", body["data"])
+	if body := decode(t, do(http.MethodGet, "/api/collections/orders/stats?groupBy=status&agg=sum:totalPrice", "")); body["data"].(map[string]any)["count"] != float64(320) {
+		t.Fatalf("demo order stats count=%v, want 320", body["data"])
 	}
 	if body := decode(t, doCookie(http.MethodGet, "/api/collections/orders/stats?groupBy=status", "", globex)); body["data"].(map[string]any)["count"] != float64(1) {
 		t.Fatalf("globex order stats=%v", body["data"])

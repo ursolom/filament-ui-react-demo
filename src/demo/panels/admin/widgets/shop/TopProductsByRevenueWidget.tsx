@@ -7,7 +7,7 @@ export function TopProductsByRevenueWidget({ ctx, topProducts }: { ctx: DemoCtx;
   return (
     <BarChartWidget
       heading="Top Products by Revenue"
-      options={{ indexAxis: 'y' }}
+      options={{ legend: false, indexAxis: 'y' }}
       data={{
         labels: topProducts.map(([id]) => {
           const name = ctx.rel('products', id);

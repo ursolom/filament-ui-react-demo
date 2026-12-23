@@ -1,7 +1,35 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import '../src/index.css';
-export const metadata: Metadata = { title: 'Filament Demo', description: 'Filament Demo recreated with the filament-ui-react package' };
+
+export const metadata: Metadata = {
+  title: 'Filament Demo',
+  description: 'Filament Demo recreated with the filament-ui-react package',
+};
+
 export default function RootLayout({ children }: { children: ReactNode }) {
-  return <html lang="en" suppressHydrationWarning><body>{children}</body></html>;
+  return (
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* Albert Sans (official Filament demo font), self-hosted
+            variable woff2; preloaded so first paint already uses
+            it instead of flashing the fallback stack. */}
+        <link
+          rel="preload"
+          href="/fonts/albert-sans-latin.woff2"
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
+        <link
+          rel="preload"
+          href="/fonts/albert-sans-latin-italic.woff2"
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
+      </head>
+      <body>{children}</body>
+    </html>
+  );
 }

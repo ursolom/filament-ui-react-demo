@@ -118,6 +118,7 @@ export function blockedDeleteAction(): DemoActionDef {
     label: 'Delete',
     icon: 'trash',
     color: 'danger',
+    requiresConfirmation: true,
     run: (ctx) => {
       ctx.toast({ title: BLOCKED_DELETE_MESSAGE, status: 'warning' });
     },

@@ -105,6 +105,13 @@ const employeeForm: FormSchemaDef = {
         },
         { name: 'jobTitle', kind: 'text', label: 'Job title', required: true, maxLength: 255 },
         {
+          name: 'managerId',
+          kind: 'select',
+          label: 'Manager',
+          relation: { collection: 'employees', labelField: 'name' },
+          searchable: true,
+        },
+        {
           name: 'employmentType',
           kind: 'toggle-buttons',
           label: 'Employment type',
@@ -120,6 +127,7 @@ const employeeForm: FormSchemaDef = {
           kind: 'number',
           label: 'Salary',
           prefix: '$',
+          step: 0.01,
           minValue: 0,
           maxValue: 99999999.99,
           visibleWhen: (data) =>
@@ -130,6 +138,7 @@ const employeeForm: FormSchemaDef = {
           kind: 'number',
           label: 'Hourly rate',
           prefix: '$',
+          step: 0.01,
           minValue: 0,
           maxValue: 999999.99,
           visibleWhen: (data) =>
@@ -190,6 +199,11 @@ function viewProfileAction(): DemoActionDef {
         (record, ctx) => ctx.rel('departments', record.departmentId, 'name') || 'No department',
       ),
       entry('jobTitle', 'Job title'),
+      entry(
+        'managerId',
+        'Manager',
+        (record, ctx) => ctx.rel('employees', record.managerId, 'name') || 'No manager',
+      ),
       entry('employmentType', 'Employment type', (record) =>
         String(typeBadge.formatState(record.employmentType)),
       ),
@@ -234,6 +248,16 @@ export const EmployeeResource: ResourceDef = {
       getState: (record) => ctx.rel('departments', record.departmentId, 'name') || null,
     },
     { name: 'jobTitle', label: 'Job title', sortable: true, searchable: true, toggleable: true },
+    {
+      name: 'managerId',
+      label: 'Manager',
+      sortable: true,
+      searchable: true,
+      toggleable: true,
+      toggledHiddenByDefault: true,
+      placeholder: 'No manager',
+      getState: (record) => ctx.rel('employees', record.managerId, 'name') || null,
+    },
     badgeColumn('employmentType', 'Employment type', EMPLOYMENT_TYPE),
     {
       name: 'salary',
@@ -404,7 +428,8 @@ export const EmployeeResource: ResourceDef = {
     employmentType: 'full_time',
     hireDate: today(),
     isActive: true,
-    departmentId: '',
+    departmentId: null,
+    managerId: null,
     phone: '',
     dateOfBirth: '',
     teamColor: '',

@@ -10,6 +10,7 @@ export function DepartmentLeaveLoadWidget({ departments, leaveByDepartment }: {
   return (
     <BarChartWidget
       heading="Department Leave Load"
+      options={{ legend: false }}
       data={{
         labels: departments.map((d) => String(d.name)),
         datasets: [{ label: 'Leave Days', data: leaveByDepartment, color: 'info' }],

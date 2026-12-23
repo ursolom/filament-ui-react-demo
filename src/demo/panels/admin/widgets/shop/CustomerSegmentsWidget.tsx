@@ -6,6 +6,7 @@ export function CustomerSegmentsWidget({ segments }: { segments: number[] }) {
   return (
     <DoughnutChartWidget
       heading="Customer Segments"
+      options={{ legendPosition: 'bottom' }}
       data={{
         labels: ['One-time (1)', 'Occasional (2-3)', 'Regular (4-9)', 'VIP (10+)'],
         datasets: [
