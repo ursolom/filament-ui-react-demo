@@ -41,7 +41,7 @@ import {
   optionsFor,
 } from './form-data';
 import { fetchOptions } from '../../lib/data-api';
-import { demoResumableUpload } from '../../lib/resumable-upload';
+import { demoUpload } from '../../lib/resumable-upload';
 import { validateFields } from './validation';
 
 /**
@@ -387,7 +387,7 @@ export function FieldRenderer({ field, data, errors, ctx, operation, onChange, p
           accept={field.accept}
           maxFiles={field.maxFiles}
           reorderable={field.multiple || (field.maxFiles ?? 1) > 1}
-          upload={demoResumableUpload()}
+          upload={demoUpload()}
         />
       );
     case 'repeater': {

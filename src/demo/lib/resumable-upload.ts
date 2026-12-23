@@ -41,7 +41,11 @@
  * object is reclaimed by the backend TTL sweep.
  */
 
-import type { ResumableChunkedEndpoint } from 'filament-ui-react/components/forms';
+import type {
+  ResumableChunkedEndpoint,
+  ResumableUploadAdapter,
+} from 'filament-ui-react/components/forms';
+import { createCloudinaryResumableAdapter } from 'filament-ui-react/components/forms';
 import { API_BASE } from './data-api';
 
 /** Backend chunk bounds (internal/upload Config defaults). */
@@ -148,5 +152,101 @@ export function demoResumableUpload(): ResumableChunkedEndpoint {
           typeof snapshot.mimeType === 'string' ? snapshot.mimeType : undefined,
       };
     },
+  };
+}
+
+/**
+ * Cloudinary-first wrapper: tries signed Cloudinary upload;
+ * when the signing endpoint answers 503 (env not configured on
+ * Vercel yet) falls back to the local Go resumable endpoints.
+ * Session ids are prefixed so a resumed session always returns
+ * to the transport that started it. 6 MiB chunks satisfy
+ * Cloudinary's >5 MB non-final chunk floor and the local cap.
+ */
+export function demoUpload(): ResumableUploadAdapter {
+  const chunkSize = 6 * 1024 * 1024;
+  const cloud = createCloudinaryResumableAdapter({
+    signUrl: `${API_BASE}/api/uploads/cloudinary/sign`,
+    chunkSize,
+    checksum: true,
+  });
+  const local = demoResumableUpload();
+  const base = `${API_BASE}/api/uploads`;
+  const json = async (url: string, init: RequestInit) => {
+    const res = await fetch(url, { credentials: 'include', ...init });
+    if (!res.ok) throw new Error(`Upload request failed (${res.status})`);
+    return res.status === 204 ? {} : res.json().catch(() => ({}));
+  };
+  const localAdapter: ResumableUploadAdapter = {
+    chunkSize,
+    checksum: true,
+    async init(ctx) {
+      const body = await json(base, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: ctx.signal,
+        body: JSON.stringify({
+          uploadKey: ctx.uploadKey, sessionId: ctx.persistedSession?.sessionId,
+          fileName: ctx.file.name, size: ctx.file.size, type: ctx.file.type,
+          lastModified: ctx.file.lastModified, fieldName: ctx.fieldName,
+          chunkSize, totalChunks: ctx.totalChunks, checksum: ctx.checksum,
+        }),
+      });
+      return { sessionId: String(body.uploadId ?? body.sessionId ?? ''),
+        uploadedBytes: body.uploadedBytes, uploadedChunks: body.uploadedChunks };
+    },
+    async uploadChunk(ctx) {
+      const body = await json(`${base}/${ctx.sessionId}/chunks/${ctx.index}`, {
+        method: 'PUT', signal: ctx.signal, body: ctx.chunk,
+        headers: { 'X-Upload-Key': ctx.uploadKey, 'X-Chunk-Index': String(ctx.index),
+          'X-Chunk-Offset': String(ctx.offset), 'X-Chunk-Size': String(ctx.chunk.size),
+          'X-Total-Chunks': String(ctx.totalChunks), 'X-Total-Size': String(ctx.totalSize),
+          ...(ctx.chunkChecksum ? { 'X-Chunk-Sha256': ctx.chunkChecksum } : {}) },
+      });
+      ctx.onChunkProgress(ctx.chunk.size);
+      return body;
+    },
+    async status(ctx) { return json(`${base}/${ctx.sessionId}`, { signal: ctx.signal }); },
+    async complete(ctx) {
+      const body = await json(`${base}/${ctx.sessionId}/complete`, {
+        method: 'POST', signal: ctx.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uploadKey: ctx.uploadKey, uploadId: ctx.sessionId,
+          fileName: ctx.file.name, size: ctx.file.size, type: ctx.file.type, checksum: ctx.checksum }),
+      });
+      return local.mapCompleteResponse?.(body);
+    },
+    async abort(ctx) {
+      await fetch(`${base}/${ctx.sessionId}`, { method: 'DELETE', credentials: 'include', signal: ctx.signal }).catch(() => undefined);
+    },
+  };
+  const pick = (sessionId: string) =>
+    sessionId.startsWith('local:') ? localAdapter : cloud;
+  const strip = (sessionId: string) => sessionId.replace(/^(cloudinary|local):/, '');
+  return {
+    chunkSize, checksum: true,
+    async init(ctx) {
+      const persisted = ctx.persistedSession?.sessionId;
+      if (persisted) {
+        const adapter = pick(persisted);
+        const state = await adapter.init({ ...ctx, persistedSession: { ...ctx.persistedSession!, sessionId: strip(persisted) } });
+        const id = typeof state === 'string' ? state : state.sessionId ?? strip(persisted);
+        return { ...(typeof state === 'object' ? state : {}), sessionId: `${persisted.startsWith('local:') ? 'local' : 'cloudinary'}:${id}` };
+      }
+      try {
+        const state = await cloud.init(ctx);
+        const id = typeof state === 'string' ? state : state.sessionId ?? '';
+        return { ...(typeof state === 'object' ? state : {}), sessionId: `cloudinary:${id}` };
+      } catch (error) {
+        if (!String(error).includes('503')) throw error;
+        const state = await localAdapter.init(ctx);
+        const id = typeof state === 'string' ? state : state.sessionId ?? '';
+        return { ...(typeof state === 'object' ? state : {}), sessionId: `local:${id}` };
+      }
+    },
+    uploadChunk: (ctx) => pick(ctx.sessionId).uploadChunk({ ...ctx, sessionId: strip(ctx.sessionId) }),
+    status: (ctx) => pick(ctx.sessionId).status?.({ ...ctx, sessionId: strip(ctx.sessionId) }) ?? Promise.resolve({}),
+    complete: async (ctx) => pick(ctx.sessionId).complete?.({ ...ctx, sessionId: strip(ctx.sessionId) }),
+    abort: (ctx) => pick(ctx.sessionId).abort?.({ ...ctx, sessionId: strip(ctx.sessionId) }),
   };
 }
