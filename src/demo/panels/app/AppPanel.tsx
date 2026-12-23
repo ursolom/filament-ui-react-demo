@@ -18,6 +18,7 @@ import { LazyRoute, lazyNamed } from '../../components/lazy-route';
 import { sessionUser } from 'filament-ui-react/state';
 import { NotFoundPage } from '../../components/NotFoundPage';
 import { isTeamVisible, sessionOrganizationId } from '../../lib/tenant-scope';
+import { BRAND_NAME, BrandFooterLinks } from '../../branding';
 import { type DemoCtx } from '../../types';
 import { chromeData } from '../shared/shell-chrome';
 
@@ -156,7 +157,7 @@ export function AppPanel({
   const tenantId = pathTenantValid
     ? pathTenantId!
     : (ownTenantId ?? 'team');
-  const panel = buildAppPanelLayout(tenantId);
+  const panel = { ...buildAppPanelLayout(tenantId), brandName: BRAND_NAME };
   const isSettings =
     pathTenantValid && pathname === `/app/${tenantId}/settings`;
   const isProfile = pathname === '/app/profile';
@@ -168,6 +169,7 @@ export function AppPanel({
       pathname={pathname}
       onNavigate={navigate}
       chrome={chromeData(ctx, panel, navigate)}
+      slots={{ sidebarEnd: <BrandFooterLinks /> }}
     >
       {notice}
       <LazyRoute resetKey={pathname}>

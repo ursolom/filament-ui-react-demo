@@ -6,6 +6,7 @@ import { type Navigate } from 'filament-ui-react/layout';
 import { type DemoCtx } from '../types';
 import { ensureDemoUser, postAuth } from './auth-session';
 import { AuthShell } from './AuthShell';
+import { BrandLogo } from '../branding';
 
 /** Seeded demo account prefill (DEMO-PAGE-001, public demo credentials). */
 const DEMO_LOGIN = {
@@ -40,7 +41,7 @@ export function LoginRoute({
   return (
     <AuthShell variant={panel === 'admin' ? 'demo' : 'production'}>
       <LoginPage
-        logo={<span className="fi-demo-auth-logo">filament</span>}
+        logo={<span className="fi-demo-auth-logo"><BrandLogo /></span>}
         // Demo credentials prefill the admin panel only; the app
         // panel is a production-style login with empty fields.
         initialValues={panel === 'admin' ? DEMO_LOGIN : undefined}

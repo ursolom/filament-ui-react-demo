@@ -5,6 +5,7 @@ import { RegisterPage } from 'filament-ui-react/components/panels';
 import { type Navigate } from 'filament-ui-react/layout';
 import { type DemoCtx } from '../types';
 import { AuthShell } from './AuthShell';
+import { BrandLogo } from '../branding';
 import { ensureDemoUser, postAuth } from './auth-session';
 
 export function RegisterRoute({
@@ -19,7 +20,7 @@ export function RegisterRoute({
   return (
     <AuthShell variant="production">
       <RegisterPage
-        logo={<span className="fi-demo-auth-logo">filament</span>}
+        logo={<span className="fi-demo-auth-logo"><BrandLogo /></span>}
         loginUrl="/app/login"
         error={error}
         isSubmitting={submitting}

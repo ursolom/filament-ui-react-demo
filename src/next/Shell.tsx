@@ -1,14 +1,17 @@
-'use client';
-import dynamic from 'next/dynamic';
-import { RouteFallback } from '../demo/components/lazy-route';
+import App from '../App';
 
-// ssr:false (the demo store is localStorage-backed), but never a
-// blank first paint: the shared route skeleton shows while the
-// App chunk downloads, same as every lazy route inside it.
-const App = dynamic(() => import('../App'), {
-  ssr: false,
-  loading: () => <RouteFallback shell />,
-});
-export default function Shell() {
-  return <App />;
+/**
+ * Server-rendered entry: the App shell (sidebar + layout) is part
+ * of the first HTML paint for `initialPathname`; page content
+ * streams in behind content-region skeletons — never a
+ * full-page loading fallback.
+ * The panel token variant rides along in App (data-theme), so
+ * first paint already uses the right accent.
+ */
+export default function Shell({
+  initialPathname,
+}: {
+  initialPathname: string;
+}) {
+  return <App initialPathname={initialPathname} />;
 }

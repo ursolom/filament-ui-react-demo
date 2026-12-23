@@ -99,21 +99,93 @@
   left: 0;
 }
 
-/* First-paint shell skeleton sidebar (lazy-route RouteFallback
-   shell variant): mirrors the real sidebar width, hidden where
-   the real sidebar collapses. */
-.fi-demo-shell-skeleton-sidebar {
+/* filament-ui-react branding (src/demo/branding.tsx).
+   The package shell hard-codes the Filament wordmark/"f" initial
+   and exposes no brand-logo slot yet, so the demo swaps it here:
+   FR monogram as a mask (themed by --primary-*) + wordmark text
+   on the same brand button. Remove this block when the package
+   grows a brand slot and the demo passes BrandLogo through it. */
+.fi-layout-brand .fi-layout-brand-wordmark,
+.fi-layout-shell[data-sidebar-collapsed] .fi-layout-brand-initial {
+  display: none;
+}
+.fi-layout-brand::before {
+  content: '';
+  flex: 0 0 auto;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  background-color: var(--primary-600, currentColor);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill-rule='evenodd' d='M3 4h12v4.5H7.5V14H13v4.5H7.5V28H3V4zm13 0h13v13h-3.8L30 28h-5.2l-4.3-11H20.5v11H16V4zm4.5 4.5V13h4V8.5h-4z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill-rule='evenodd' d='M3 4h12v4.5H7.5V14H13v4.5H7.5V28H3V4zm13 0h13v13h-3.8L30 28h-5.2l-4.3-11H20.5v11H16V4zm4.5 4.5V13h4V8.5h-4z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.dark .fi-layout-brand::before {
+  background-color: var(--primary-400, currentColor);
+}
+.fi-layout-brand::after {
+  content: 'filament-ui-react';
+  font-size: 1.0625rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.fi-layout-shell[data-sidebar-collapsed] .fi-layout-brand::after {
   display: none;
 }
 
-@media (min-width: 64rem) {
-  .fi-demo-shell-skeleton-sidebar {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    inline-size: 16rem;
-    flex-shrink: 0;
-  }
+.fi-demo-brand-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+.fi-demo-brand-mark {
+  flex: 0 0 auto;
+  color: var(--primary-600, currentColor);
+}
+.dark .fi-demo-brand-mark {
+  color: var(--primary-400, currentColor);
+}
+
+/* Sidebar footer: version line + npm/Docs/GitHub links. */
+.fi-demo-brand-footer {
+  padding: 0.75rem 1rem 0.25rem;
+  border-block-start: 1px solid
+    color-mix(in oklch, var(--gray-950, #09090b) 6%, transparent);
+  font-size: 0.8125rem;
+}
+.dark .fi-demo-brand-footer {
+  border-block-start-color: color-mix(in oklch, white 8%, transparent);
+}
+.fi-demo-brand-footer-version {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+.fi-demo-brand-footer-num {
+  font-weight: 400;
+  opacity: 0.65;
+  font-variant-numeric: tabular-nums;
+}
+.fi-demo-brand-footer-links {
+  display: flex;
+  gap: 1rem;
+  margin-block-start: 0.375rem;
+  padding-inline-start: 1.5rem;
+}
+.fi-demo-brand-footer-links a {
+  color: inherit;
+  opacity: 0.75;
+  text-decoration: none;
+}
+.fi-demo-brand-footer-links a:hover {
+  opacity: 1;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.fi-layout-shell[data-sidebar-collapsed] .fi-demo-brand-footer {
+  display: none;
 }
 
 .fi-demo-page-heading {
@@ -207,12 +279,23 @@
   padding: 0;
 }
 
+/* The package panels CSS sizes .fi-demo-auth-logo as the old
+   7.5rem gradient "filament" wordmark; the FR lockup needs its
+   natural width and solid color. Higher specificity on purpose. */
+.fi-simple-layout[data-theme] .fi-simple-logo .fi-demo-auth-logo,
 .fi-demo-auth-logo {
-  /* Official filament wordmark, ~120x28. */
-  font-size: 1.625rem;
+  display: inline-block;
+  inline-size: auto;
+  block-size: auto;
+  font-size: 1.375rem;
   line-height: 1.75rem;
   font-weight: 700;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  color: inherit;
+  background-image: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
 }
 
 .fi-demo-auth-form {
