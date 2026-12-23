@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@heroicons/react": "2.2.0",
-    "filament-ui-react": "file:./packages/filament-ui-react-0.1.0.tgz",
+    "filament-ui-react": "^0.1.0",
     "next": "16.5.3",
     "react": "^19.0.1",
     "react-dom": "^19.0.1"
