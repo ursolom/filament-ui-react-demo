@@ -3,7 +3,10 @@
 import { projectWorkflowActions } from './actions/project-workflow-actions';
 import { projectTasksRelationManager } from './relation-managers/TasksRelationManager';
 import { projectTimesheetsRelationManager } from './relation-managers/TimesheetsRelationManager';
-import { ProjectStatsWidget } from './widgets/ProjectStatsWidget';
+import {
+  ProjectStatsWidget,
+  ProjectStatsQuery,
+} from './widgets/ProjectStatsWidget';
 import {
   enumOptions,
   enumColor,
@@ -390,6 +393,7 @@ export const ProjectResource: ResourceDef = {
   // ProjectStats (projects.md §6), bound to the filtered query.
 
   headerStats: ProjectStatsWidget,
+  headerStatsQuery: ProjectStatsQuery,
 
   recordActions: [
     {

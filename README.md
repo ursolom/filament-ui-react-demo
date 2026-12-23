@@ -23,7 +23,7 @@ delete `packages/`. Refresh the tarball from the package repo with
 
 ```bash
 bun install
-bun run dev        # needs Go 1.24+ on PATH for route.go handlers
+bun run dev        # needs Go 1.26+ on PATH for route.go handlers
 ```
 
 Environment (see `.env.example`): `DATABASE_URL` (direct `postgres://`,
@@ -96,3 +96,43 @@ parameters, field names are regex-validated). Without it, the
 in-memory seed answers with identical semantics. Record writes
 persist only the changed record; the `records` table is
 authoritative for collections at boot.
+
+## Tenant isolation
+
+Every record, notification and auth user belongs to exactly one
+organization (`organizationId` on records, `organization_id` column
+in Postgres, migration `0004_tenant_isolation`). The organization
+comes from the authenticated user record — never from the request —
+and rides in the signed session token (legacy tokens without it
+still verify and resolve from the user record). All collection
+list/get/create/patch/put/delete, relations, include labels,
+options, search, stats, counts, badges and notifications are scoped
+to the caller's organization; another organization's record answers
+404 exactly like a missing id, writes force the caller's
+organization, and `POST /api/state/reset` reseeds only the caller's
+organization. Record ids are globally unique, so creating a record
+with an id owned by another organization is a 409 and never
+overwrites it.
+
+Seeded organizations: `team_1` (Acme, `admin@filamentphp.com`, the
+original demo data — counts unchanged) and `team_2` (Globex,
+`admin@globex.example.com`, same public demo password, its own
+seeded records). Legacy records/users without an organization
+belong to `team_1`. A newly registered account gets a fresh
+organization of its own instead of joining the demo tenant.
+
+## Real-Postgres integration test
+
+`internal/pgintegration` exercises the API (auth, list/filter/
+search/stats/relations, cross-tenant IDOR) against a real
+PostgreSQL server. It is skipped unless
+`FILAMENT_TEST_POSTGRES_URL` points at an isolated test database
+(never production — it reseeds both demo organizations):
+
+```bash
+initdb -D /tmp/pgtest/data -U postgres --auth=trust
+postgres -D /tmp/pgtest/data -p 55432 -k /tmp/pgtest &
+createdb -h /tmp/pgtest -p 55432 -U postgres filament_test
+FILAMENT_TEST_POSTGRES_URL='postgres://postgres@/filament_test?host=/tmp/pgtest&port=55432&sslmode=disable' \
+  go test ./internal/pgintegration/ -count=1 -v
+```

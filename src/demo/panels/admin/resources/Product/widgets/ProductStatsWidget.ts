@@ -4,7 +4,10 @@ import {
   num,
   moneyUsd,
 } from '../../shared/shop';
-import { type DemoRecord } from '../../../../../types';
+import {
+  type DemoRecord,
+  type ResourceDef,
+} from '../../../../../types';
 import { type StatDef } from 'filament-ui-react/components/widgets';
 
 export function ProductStatsWidget(records: DemoRecord[]): StatDef[] {
@@ -25,3 +28,13 @@ export function ProductStatsWidget(records: DemoRecord[]): StatDef[] {
     },
   ];
 }
+
+/** Server aggregates for the same stats (exact). */
+export const ProductStatsQuery: NonNullable<ResourceDef['headerStatsQuery']> = {
+  agg: ['count', 'sum:qty', 'avg:price'],
+  fromStats: (stats) => [
+    { label: 'Total products', value: stats.count },
+    { label: 'Product inventory', value: stats.sums.qty ?? 0 },
+    { label: 'Average price', value: moneyUsd(stats.avgs.price ?? 0) },
+  ],
+};

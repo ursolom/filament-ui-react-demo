@@ -17,12 +17,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"filament-ui-react-demo/internal/tenant"
 )
 
 // ErrInvalidQuery is returned for a bad sort/filter/group field or
@@ -39,6 +42,15 @@ func ValidField(name string) bool { return fieldRE.MatchString(name) }
 const (
 	defaultPerPage = 25
 	maxPerPage     = 100
+	// Input bounds: a listing request is a page-sized question, so
+	// search text, filter count and projection width are capped
+	// instead of letting one URL amplify into unbounded scanning,
+	// SQL predicates or per-row projection work. Overruns are
+	// ErrInvalidQuery (400), never silently truncated.
+	maxSearchLen    = 1000
+	maxFilterFields = 50
+	maxFields       = 100
+	maxIncludes     = 10
 )
 
 // Query is one collection listing request. Page is 1-based;
@@ -47,21 +59,27 @@ const (
 // a bug to surface, not accommodate. Sort is a field name ("" = by
 // id; an include label field like "projectName" sorts by the
 // joined label), Dir "asc" (default) or "desc". Filters are exact
-// matches on the field's text form (data->>'field' in SQL).
+// matches on the field's text form (data->>'field' in SQL);
+// MultiFilters (IN), RangeFilters (inclusive from/to) and
+// QueryFilter (query-builder rule tree) are the non-scalar
+// predicates of filter.go. Every present predicate must match.
 // Search is a case-insensitive substring match over the record
 // (and included relation labels). Include names belongsTo
 // relations whose labels ride each row DTO as `<relation>Name`
 // (see relations.go). Fields projects the DTO to those fields
 // (+id, +include labels): list pages request only their columns.
 type Query struct {
-	Page    int
-	PerPage int
-	Search  string
-	Sort    string
-	Dir     string
-	Filters map[string]string
-	Include []string
-	Fields  []string
+	Page         int
+	PerPage      int
+	Search       string
+	Sort         string
+	Dir          string
+	Filters      map[string]string
+	MultiFilters map[string][]string
+	RangeFilters map[string]RangeFilter
+	QueryFilter  *FilterNode
+	Include      []string
+	Fields       []string
 }
 
 func (q *Query) normalize() error {
@@ -73,6 +91,15 @@ func (q *Query) normalize() error {
 	}
 	if q.PerPage > maxPerPage {
 		return fmt.Errorf("%w: perPage must be at most %d", ErrInvalidQuery, maxPerPage)
+	}
+	if len(q.Search) > maxSearchLen {
+		return fmt.Errorf("%w: search exceeds %d characters", ErrInvalidQuery, maxSearchLen)
+	}
+	if len(q.Include) > maxIncludes {
+		return fmt.Errorf("%w: at most %d includes", ErrInvalidQuery, maxIncludes)
+	}
+	if len(q.Filters)+len(q.MultiFilters)+len(q.RangeFilters) > maxFilterFields {
+		return fmt.Errorf("%w: at most %d filter fields", ErrInvalidQuery, maxFilterFields)
 	}
 	if err := validateFields(q.Fields); err != nil {
 		return err
@@ -86,12 +113,15 @@ func (q *Query) normalize() error {
 	if q.Sort != "" && !ValidField(q.Sort) {
 		return fmt.Errorf("%w: invalid sort field %q", ErrInvalidQuery, q.Sort)
 	}
-	for f := range q.Filters {
+	for f, v := range q.Filters {
 		if !ValidField(f) {
 			return fmt.Errorf("%w: invalid filter field %q", ErrInvalidQuery, f)
 		}
+		if len(v) > maxFilterValueLen {
+			return fmt.Errorf("%w: filter value too long", ErrInvalidQuery)
+		}
 	}
-	return nil
+	return q.validateNonScalarFilters()
 }
 
 // Page is one page of records plus the totals a pager needs.
@@ -101,6 +131,17 @@ type Page struct {
 	Page       int   `json:"page"`
 	PerPage    int   `json:"perPage"`
 	TotalPages int   `json:"totalPages"`
+}
+
+// offset is (Page-1)*PerPage without int overflow: page comes from
+// the URL and can be near math.MaxInt, where the naive product
+// wraps negative (a panic slicing the memory path, a negative SQL
+// OFFSET). A page that far out is simply past the end.
+func (q Query) offset() int64 {
+	if int64(q.Page-1) > math.MaxInt64/int64(q.PerPage) {
+		return math.MaxInt64
+	}
+	return int64(q.Page-1) * int64(q.PerPage)
 }
 
 func makePage(data []any, total int, q Query) Page {
@@ -145,22 +186,25 @@ func Singular(coll string) string {
 
 // QueryCollection returns one page of a collection. The bool is
 // false for an unknown collection.
-func QueryCollection(coll string, q Query) (Page, bool, error) {
-	return queryCollection(coll, q, nil)
+func QueryCollection(org, coll string, q Query) (Page, bool, error) {
+	return queryCollection(tenant.Normalize(org), coll, q, nil)
 }
 
 // Relation returns one page of the relation collection's records
 // that belong to parent record id (see relationSpec for the
 // convention). The bool is false when the parent collection, the
 // relation collection, or the parent record does not exist.
-func Relation(parent, id, relation string, q Query) (Page, bool, error) {
+func Relation(org, parent, id, relation string, q Query) (Page, bool, error) {
+	org = tenant.Normalize(org)
 	ensureLoaded()
 	mu.RLock()
 	parentRecs, parentKnown := entitiesLocked()[parent].(map[string]any)
 	_, relationKnown := entitiesLocked()[relation].(map[string]any)
 	var parentRec map[string]any
 	if parentKnown {
-		parentRec, _ = parentRecs[id].(map[string]any)
+		if rec, ok := parentRecs[id].(map[string]any); ok && recordOrg(parent, rec) == org {
+			parentRec = rec
+		}
 	}
 	mu.RUnlock()
 	if !parentKnown || !relationKnown || parentRec == nil {
@@ -172,7 +216,7 @@ func Relation(parent, id, relation string, q Query) (Page, bool, error) {
 		parentID:     id,
 		childIDs:     stringList(parentRec[Singular(relation)+"Ids"]),
 	}
-	return queryCollection(relation, q, spec)
+	return queryCollection(org, relation, q, spec)
 }
 
 func stringList(v any) []string {
@@ -186,7 +230,7 @@ func stringList(v any) []string {
 	return out
 }
 
-func queryCollection(coll string, q Query, rel *relationSpec) (Page, bool, error) {
+func queryCollection(org, coll string, q Query, rel *relationSpec) (Page, bool, error) {
 	if err := q.normalize(); err != nil {
 		return Page{}, false, err
 	}
@@ -205,14 +249,14 @@ func queryCollection(coll string, q Query, rel *relationSpec) (Page, bool, error
 		// Flush write-behind changes first so SQL sees every
 		// record the in-memory envelope already accepted.
 		Flush()
-		page, err := queryCollectionSQL(coll, q, rel, includes)
+		page, err := queryCollectionSQL(org, coll, q, rel, includes)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "store: query:", err)
 			return Page{}, true, err
 		}
 		return page, true, nil
 	}
-	return queryCollectionMemory(coll, q, rel, includes), true, nil
+	return queryCollectionMemory(org, coll, q, rel, includes), true, nil
 }
 
 // projectPage applies DTO field projection to a finished page
@@ -240,10 +284,10 @@ func projectPage(page Page, fields []string) Page {
 // buildQuerySQL renders the COUNT and page queries for one
 // collection listing. Only validated field names and the whitelisted
 // direction are interpolated; all values are bound parameters.
-func buildQuerySQL(coll string, q Query, rel *relationSpec, includes []BelongsTo) (countSQL, dataSQL string, args []any) {
+func buildQuerySQL(org, coll string, q Query, rel *relationSpec, includes []BelongsTo) (countSQL, dataSQL string, args []any) {
 	var where strings.Builder
-	where.WriteString("r.collection = $1")
-	args = []any{coll}
+	where.WriteString("r.collection = $1 AND r.organization_id = $2")
+	args = []any{coll, tenant.Normalize(org)}
 	next := func(v any) string {
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
@@ -259,23 +303,17 @@ func buildQuerySQL(coll string, q Query, rel *relationSpec, includes []BelongsTo
 				next(rel.childIDs))
 		}
 	}
-	// Sorted filter fields keep the SQL (and tests) deterministic.
-	fields := make([]string, 0, len(q.Filters))
-	for f := range q.Filters {
-		fields = append(fields, f)
-	}
-	sort.Strings(fields)
-	for _, f := range fields {
-		fmt.Fprintf(&where, " AND r.data->>'%s' = %s", f, next(q.Filters[f]))
-	}
+	// Scalar, multi, range and query-builder predicates, in that
+	// order with sorted fields (deterministic SQL and tests).
+	writeFilterPredicates(&where, q, next)
 	// Include joins: one LEFT JOIN per belongsTo relation, labels
 	// resolved inside this single query (no N+1, no extra request).
 	joins := ""
 	labelExpr := map[string]string{} // label field -> SQL expression
 	for i, inc := range includes {
 		alias := fmt.Sprintf("j%d", i)
-		joins += fmt.Sprintf(" LEFT JOIN records %s ON %s.collection = %s AND %s.id = r.data->>'%s'",
-			alias, alias, next(inc.Target), alias, inc.ForeignKey)
+		joins += fmt.Sprintf(" LEFT JOIN records %s ON %s.collection = %s AND %s.organization_id = r.organization_id AND %s.id = r.data->>'%s'",
+			alias, alias, next(inc.Target), alias, alias, inc.ForeignKey)
 		labelExpr[inc.LabelField()] = fmt.Sprintf("COALESCE(%s.data->>'%s', '')", alias, LabelFieldFor(inc.Target))
 	}
 	if q.Search != "" {
@@ -315,7 +353,7 @@ func buildQuerySQL(coll string, q Query, rel *relationSpec, includes []BelongsTo
 	countSQL = "SELECT COUNT(*) FROM records r" + joins + " WHERE " + where.String()
 	dataSQL = "SELECT " + selectExpr + " FROM records r" + joins + " WHERE " + where.String() +
 		" ORDER BY " + order + " LIMIT " + next(q.PerPage) +
-		" OFFSET " + next((q.Page-1)*q.PerPage)
+		" OFFSET " + next(q.offset())
 	return countSQL, dataSQL, args
 }
 
@@ -324,8 +362,8 @@ func escapeLike(s string) string {
 	return r.Replace(s)
 }
 
-func queryCollectionSQL(coll string, q Query, rel *relationSpec, includes []BelongsTo) (Page, error) {
-	countSQL, dataSQL, args := buildQuerySQL(coll, q, rel, includes)
+func queryCollectionSQL(org, coll string, q Query, rel *relationSpec, includes []BelongsTo) (Page, error) {
+	countSQL, dataSQL, args := buildQuerySQL(org, coll, q, rel, includes)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -361,7 +399,7 @@ func queryCollectionSQL(coll string, q Query, rel *relationSpec, includes []Belo
 
 // --- Memory path (same semantics, no database) ----------------------
 
-func queryCollectionMemory(coll string, q Query, rel *relationSpec, includes []BelongsTo) Page {
+func queryCollectionMemory(org, coll string, q Query, rel *relationSpec, includes []BelongsTo) Page {
 	mu.RLock()
 	defer mu.RUnlock()
 	countQuery() // one batched pass over the collection
@@ -373,13 +411,13 @@ func queryCollectionMemory(coll string, q Query, rel *relationSpec, includes []B
 	matched := make([]entry, 0, len(recs))
 	for id, raw := range recs {
 		rec, _ := raw.(map[string]any)
-		if rec == nil {
+		if rec == nil || recordOrg(coll, rec) != org {
 			continue
 		}
 		if rel != nil && !relationMatches(id, rec, rel) {
 			continue
 		}
-		if !filtersMatch(rec, q.Filters) {
+		if !filtersMatch(rec, q.Filters) || !advancedFiltersMatch(rec, q) {
 			continue
 		}
 		matched = append(matched, entry{id, rec})
@@ -393,15 +431,16 @@ func queryCollectionMemory(coll string, q Query, rel *relationSpec, includes []B
 		for i, e := range matched {
 			rows[i] = e.rec
 		}
-		rows = enrichLabelsLocked(rows, includes)
+		rows = enrichLabelsLocked(org, rows, includes)
 		for i := range matched {
 			matched[i].rec = rows[i]
 		}
 	}
 	if q.Search != "" {
+		needle := newSearchNeedle(q.Search)
 		kept := matched[:0]
 		for _, e := range matched {
-			if recordMatches(e.rec, q.Search) {
+			if recordMatchesNeedle(e.rec, needle) {
 				kept = append(kept, e)
 			}
 		}
@@ -416,9 +455,9 @@ func queryCollectionMemory(coll string, q Query, rel *relationSpec, includes []B
 		return matched[i].id < matched[j].id
 	})
 	total := len(matched)
-	start := (q.Page - 1) * q.PerPage
-	if start > total {
-		start = total
+	start := total
+	if off := q.offset(); off < int64(total) {
+		start = int(off)
 	}
 	end := start + q.PerPage
 	if end > total {
@@ -455,9 +494,17 @@ func scalarText(v any) (string, bool) {
 	switch t := v.(type) {
 	case string:
 		return t, true
-	case float64, bool:
-		b, err := json.Marshal(t)
-		return string(b), err == nil
+	case bool:
+		if t {
+			return "true", true
+		}
+		return "false", true
+	case float64:
+		if math.IsNaN(t) || math.IsInf(t, 0) {
+			return "", false
+		}
+		var buf [32]byte
+		return string(appendJSONFloat(buf[:0], t)), true
 	default:
 		return "", false
 	}
@@ -523,7 +570,8 @@ func fieldRank(v any) int {
 // Patch merges partial into the existing record (top-level fields;
 // id is immutable) and persists only that record. The bool is
 // false for an unknown collection or a missing record.
-func Patch(coll, id string, partial map[string]any) (map[string]any, bool) {
+func Patch(org, coll, id string, partial map[string]any) (map[string]any, bool) {
+	org = tenant.Normalize(org)
 	ensureLoaded()
 	mu.Lock()
 	defer mu.Unlock()
@@ -532,7 +580,7 @@ func Patch(coll, id string, partial map[string]any) (map[string]any, bool) {
 		return nil, false
 	}
 	rec, ok := recs[id].(map[string]any)
-	if !ok {
+	if !ok || recordOrg(coll, rec) != org {
 		return nil, false
 	}
 	merged := make(map[string]any, len(rec)+len(partial))
@@ -543,20 +591,22 @@ func Patch(coll, id string, partial map[string]any) (map[string]any, bool) {
 		merged[k] = v
 	}
 	merged["id"] = id
+	merged[tenant.Field] = org // organization is immutable
 	recs[id] = merged
 	b, _ := json.Marshal(merged)
-	scheduleLocked(false, map[recordKey][]byte{{coll, id}: b}, nil, false)
+	scheduleLocked(false, map[recordKey][]byte{{coll, org, id}: b}, nil, "", false)
 	return merged, true
 }
 
 // --- Stats ----------------------------------------------------------
 
 // Stats returns the record count of every collection.
-func Stats() map[string]int {
+func Stats(org string) map[string]int {
+	org = tenant.Normalize(org)
 	ensureLoaded()
 	if pool != nil {
 		Flush()
-		if counts, err := statsSQL(); err == nil {
+		if counts, err := statsSQL(org); err == nil {
 			return counts
 		} else {
 			fmt.Fprintln(os.Stderr, "store: stats:", err)
@@ -566,18 +616,23 @@ func Stats() map[string]int {
 	defer mu.RUnlock()
 	out := map[string]int{}
 	for coll, recs := range entitiesLocked() {
+		out[coll] = 0
 		if m, ok := recs.(map[string]any); ok {
-			out[coll] = len(m)
+			for _, raw := range m {
+				if rec, ok := raw.(map[string]any); ok && recordOrg(coll, rec) == org {
+					out[coll]++
+				}
+			}
 		}
 	}
 	return out
 }
 
-func statsSQL() (map[string]int, error) {
+func statsSQL(org string) (map[string]int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	rows, err := pool.Query(ctx,
-		`SELECT collection, COUNT(*) FROM records GROUP BY collection`)
+		`SELECT collection, COUNT(*) FROM records WHERE organization_id=$1 GROUP BY collection`, org)
 	if err != nil {
 		return nil, err
 	}
@@ -609,7 +664,8 @@ type GroupStat struct {
 // records and optionally summing a numeric field (non-numeric
 // values contribute 0). Groups sort by value, null group last.
 // The bool is false for an unknown collection.
-func GroupStats(coll, groupBy, sumField string) ([]GroupStat, bool, error) {
+func GroupStats(org, coll, groupBy, sumField string) ([]GroupStat, bool, error) {
+	org = tenant.Normalize(org)
 	if !ValidField(groupBy) {
 		return nil, false, fmt.Errorf("%w: invalid groupBy field %q", ErrInvalidQuery, groupBy)
 	}
@@ -625,17 +681,17 @@ func GroupStats(coll, groupBy, sumField string) ([]GroupStat, bool, error) {
 	}
 	if pool != nil {
 		Flush()
-		groups, err := groupStatsSQL(coll, groupBy, sumField)
+		groups, err := groupStatsSQL(org, coll, groupBy, sumField)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "store: group stats:", err)
 			return nil, true, err
 		}
 		return groups, true, nil
 	}
-	return groupStatsMemory(coll, groupBy, sumField), true, nil
+	return groupStatsMemory(org, coll, groupBy, sumField), true, nil
 }
 
-func groupStatsSQL(coll, groupBy, sumField string) ([]GroupStat, error) {
+func groupStatsSQL(org, coll, groupBy, sumField string) ([]GroupStat, error) {
 	sumExpr := "NULL"
 	if sumField != "" {
 		sumExpr = fmt.Sprintf(
@@ -643,11 +699,11 @@ func groupStatsSQL(coll, groupBy, sumField string) ([]GroupStat, error) {
 			sumField, sumField)
 	}
 	sql := fmt.Sprintf(
-		"SELECT data->>'%s', COUNT(*), %s FROM records WHERE collection = $1 GROUP BY 1 ORDER BY 1 NULLS LAST",
+		"SELECT data->>'%s', COUNT(*), %s FROM records WHERE collection = $1 AND organization_id = $2 GROUP BY 1 ORDER BY 1 NULLS LAST",
 		groupBy, sumExpr)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	rows, err := pool.Query(ctx, sql, coll)
+	rows, err := pool.Query(ctx, sql, coll, org)
 	if err != nil {
 		return nil, err
 	}
@@ -669,7 +725,7 @@ func groupStatsSQL(coll, groupBy, sumField string) ([]GroupStat, error) {
 	return out, rows.Err()
 }
 
-func groupStatsMemory(coll, groupBy, sumField string) []GroupStat {
+func groupStatsMemory(org, coll, groupBy, sumField string) []GroupStat {
 	mu.RLock()
 	defer mu.RUnlock()
 	recs, _ := entitiesLocked()[coll].(map[string]any)
@@ -677,7 +733,7 @@ func groupStatsMemory(coll, groupBy, sumField string) []GroupStat {
 	var nullGroup *GroupStat
 	for _, raw := range recs {
 		rec, _ := raw.(map[string]any)
-		if rec == nil {
+		if rec == nil || recordOrg(coll, rec) != org {
 			continue
 		}
 		value, ok := scalarText(rec[groupBy])
@@ -716,4 +772,441 @@ func groupStatsMemory(coll, groupBy, sumField string) []GroupStat {
 		out = append(out, *nullGroup)
 	}
 	return out
+}
+
+// --- Header stats ----------------------------------------------------
+//
+// Aggregates over exactly the records a listing with the same
+// search/filter parameters would return (all rows, not one page):
+// the header widgets above a table. Count is always computed;
+// sums/avgs/mins/maxs carry only the requested fields; groups
+// carries one value->count map per requested groupBy field.
+
+const (
+	// MaxStatsAggFields caps fields per aggregation kind.
+	MaxStatsAggFields = 10
+	// MaxStatsGroupByFields caps groupBy fields per request.
+	MaxStatsGroupByFields = 5
+)
+
+// StatsRequest names the aggregations to compute. Field lists are
+// deduplicated during validation.
+type StatsRequest struct {
+	Sums    []string
+	Avgs    []string
+	Mins    []string
+	Maxs    []string
+	GroupBy []string
+}
+
+// StatsResult is the header-stats payload. Sums of a field with no
+// numeric values are 0; avgs/mins/maxs are then null. Mins/maxs
+// are numbers when every present scalar value is numeric, else
+// the lexical extreme of the text forms (ISO dates sort
+// chronologically). Missing/null/composite groupBy values group
+// under the "null" key, so group counts always add up to Count.
+type StatsResult struct {
+	Count  int                       `json:"count"`
+	Sums   map[string]float64        `json:"sums"`
+	Avgs   map[string]*float64       `json:"avgs"`
+	Mins   map[string]any            `json:"mins"`
+	Maxs   map[string]any            `json:"maxs"`
+	Groups map[string]map[string]int `json:"groups"`
+}
+
+func (r *StatsRequest) normalize() error {
+	lists := []struct {
+		name   string
+		fields *[]string
+		max    int
+	}{
+		{"sum", &r.Sums, MaxStatsAggFields},
+		{"avg", &r.Avgs, MaxStatsAggFields},
+		{"min", &r.Mins, MaxStatsAggFields},
+		{"max", &r.Maxs, MaxStatsAggFields},
+		{"groupBy", &r.GroupBy, MaxStatsGroupByFields},
+	}
+	for _, list := range lists {
+		seen := map[string]bool{}
+		out := make([]string, 0, len(*list.fields))
+		for _, f := range *list.fields {
+			if !ValidField(f) {
+				return fmt.Errorf("%w: invalid %s field %q", ErrInvalidQuery, list.name, f)
+			}
+			if !seen[f] {
+				seen[f] = true
+				out = append(out, f)
+			}
+		}
+		if len(out) > list.max {
+			return fmt.Errorf("%w: at most %d %s fields", ErrInvalidQuery, list.max, list.name)
+		}
+		*list.fields = out
+	}
+	return nil
+}
+
+// CollectionStats aggregates one collection under q's search and
+// filter predicates (scalar, multi, range, query-builder).
+// Pagination/sort/include/fields are listing concerns and are
+// rejected here rather than silently ignored. The bool is false
+// for an unknown collection.
+func CollectionStats(org, coll string, q Query, req StatsRequest) (StatsResult, bool, error) {
+	org = tenant.Normalize(org)
+	if q.Page != 0 || q.PerPage != 0 || q.Sort != "" || q.Dir != "" ||
+		len(q.Include) > 0 || len(q.Fields) > 0 {
+		return StatsResult{}, false, fmt.Errorf(
+			"%w: stats accepts search/filter parameters only", ErrInvalidQuery)
+	}
+	if err := q.normalize(); err != nil {
+		return StatsResult{}, false, err
+	}
+	if err := req.normalize(); err != nil {
+		return StatsResult{}, false, err
+	}
+	ensureLoaded()
+	mu.RLock()
+	_, known := entitiesLocked()[coll].(map[string]any)
+	mu.RUnlock()
+	if !known {
+		return StatsResult{}, false, nil
+	}
+	if pool != nil {
+		Flush()
+		result, err := collectionStatsSQL(org, coll, q, req)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "store: collection stats:", err)
+			return StatsResult{}, true, err
+		}
+		return result, true, nil
+	}
+	return collectionStatsMemory(org, coll, q, req), true, nil
+}
+
+func newStatsResult(req StatsRequest) StatsResult {
+	result := StatsResult{
+		Sums:   map[string]float64{},
+		Avgs:   map[string]*float64{},
+		Mins:   map[string]any{},
+		Maxs:   map[string]any{},
+		Groups: map[string]map[string]int{},
+	}
+	for _, f := range req.Sums {
+		result.Sums[f] = 0
+	}
+	for _, f := range req.Avgs {
+		result.Avgs[f] = nil
+	}
+	for _, f := range req.Mins {
+		result.Mins[f] = nil
+	}
+	for _, f := range req.Maxs {
+		result.Maxs[f] = nil
+	}
+	for _, f := range req.GroupBy {
+		result.Groups[f] = map[string]int{}
+	}
+	return result
+}
+
+// extremum accumulates one min/max field: numeric extremes for an
+// all-numeric field, lexical extremes otherwise (see StatsResult).
+type extremum struct {
+	scalars  int
+	numerics int
+	numMin   float64
+	numMax   float64
+	textMin  string
+	textMax  string
+}
+
+func (e *extremum) add(v any) {
+	text, ok := scalarText(v)
+	if !ok {
+		return
+	}
+	if e.scalars == 0 || text < e.textMin {
+		e.textMin = text
+	}
+	if e.scalars == 0 || text > e.textMax {
+		e.textMax = text
+	}
+	e.scalars++
+	if num, ok := v.(float64); ok {
+		if e.numerics == 0 || num < e.numMin {
+			e.numMin = num
+		}
+		if e.numerics == 0 || num > e.numMax {
+			e.numMax = num
+		}
+		e.numerics++
+	}
+}
+
+func (e *extremum) min() any {
+	switch {
+	case e.scalars == 0:
+		return nil
+	case e.numerics == e.scalars:
+		return e.numMin
+	default:
+		return e.textMin
+	}
+}
+
+func (e *extremum) max() any {
+	switch {
+	case e.scalars == 0:
+		return nil
+	case e.numerics == e.scalars:
+		return e.numMax
+	default:
+		return e.textMax
+	}
+}
+
+func collectionStatsMemory(org, coll string, q Query, req StatsRequest) StatsResult {
+	mu.RLock()
+	defer mu.RUnlock()
+	countQuery() // one batched pass over the collection
+	result := newStatsResult(req)
+	avgSums := map[string]float64{}
+	avgCounts := map[string]int{}
+	extrema := map[string]*extremum{}
+	for _, f := range append(append([]string{}, req.Mins...), req.Maxs...) {
+		if extrema[f] == nil {
+			extrema[f] = &extremum{}
+		}
+	}
+	needle := newSearchNeedle(q.Search)
+	recs, _ := entitiesLocked()[coll].(map[string]any)
+	for _, raw := range recs {
+		rec, _ := raw.(map[string]any)
+		if rec == nil || recordOrg(coll, rec) != org {
+			continue
+		}
+		if !filtersMatch(rec, q.Filters) || !advancedFiltersMatch(rec, q) {
+			continue
+		}
+		if q.Search != "" && !recordMatchesNeedle(rec, needle) {
+			continue
+		}
+		result.Count++
+		for _, f := range req.Sums {
+			if num, ok := rec[f].(float64); ok {
+				result.Sums[f] += num
+			}
+		}
+		for _, f := range req.Avgs {
+			if num, ok := rec[f].(float64); ok {
+				avgSums[f] += num
+				avgCounts[f]++
+			}
+		}
+		for f, e := range extrema {
+			e.add(rec[f])
+		}
+		for _, f := range req.GroupBy {
+			key, ok := scalarText(rec[f])
+			if !ok {
+				key = "null"
+			}
+			result.Groups[f][key]++
+		}
+	}
+	for _, f := range req.Avgs {
+		if avgCounts[f] > 0 {
+			avg := avgSums[f] / float64(avgCounts[f])
+			result.Avgs[f] = &avg
+		}
+	}
+	for _, f := range req.Mins {
+		result.Mins[f] = extrema[f].min()
+	}
+	for _, f := range req.Maxs {
+		result.Maxs[f] = extrema[f].max()
+	}
+	return result
+}
+
+// statColumn describes one selected aggregate column so the row
+// can be scanned back into the result shape.
+type statColumn struct {
+	kind  string // count, sum, avg, numMin, numMax, textMin, textMax, scalars, numerics
+	field string
+}
+
+// buildStatsSQL renders the aggregate query plus one GROUP BY
+// query per groupBy field, all sharing the listing's filter/search
+// WHERE clause and bound arguments. Only validated field names are
+// interpolated.
+func buildStatsSQL(org, coll string, q Query, req StatsRequest) (aggSQL string, groupSQLs []string, args []any, columns []statColumn) {
+	var where strings.Builder
+	where.WriteString("r.collection = $1 AND r.organization_id = $2")
+	args = []any{coll, tenant.Normalize(org)}
+	next := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	writeFilterPredicates(&where, q, next)
+	if q.Search != "" {
+		fmt.Fprintf(&where, ` AND r.data::text ILIKE %s ESCAPE '\'`,
+			next("%"+escapeLike(q.Search)+"%"))
+	}
+
+	numeric := func(f string) string {
+		return fmt.Sprintf("CASE WHEN jsonb_typeof(r.data->'%s') = 'number' THEN (r.data->>'%s')::numeric END", f, f)
+	}
+	exprs := []string{"COUNT(*)"}
+	columns = []statColumn{{kind: "count"}}
+	for _, f := range req.Sums {
+		exprs = append(exprs, fmt.Sprintf("COALESCE(SUM(%s), 0)::float8", numeric(f)))
+		columns = append(columns, statColumn{"sum", f})
+	}
+	for _, f := range req.Avgs {
+		exprs = append(exprs, fmt.Sprintf("AVG(%s)::float8", numeric(f)))
+		columns = append(columns, statColumn{"avg", f})
+	}
+	// One extremum block per distinct min/max field: numeric and
+	// lexical extremes plus the counts that decide which to report.
+	seen := map[string]bool{}
+	for _, f := range append(append([]string{}, req.Mins...), req.Maxs...) {
+		if seen[f] {
+			continue
+		}
+		seen[f] = true
+		scalar := fmt.Sprintf("CASE WHEN jsonb_typeof(r.data->'%s') IN ('string','number','boolean') THEN r.data->>'%s' END", f, f)
+		exprs = append(exprs,
+			fmt.Sprintf("MIN(%s)::float8", numeric(f)),
+			fmt.Sprintf("MAX(%s)::float8", numeric(f)),
+			fmt.Sprintf("MIN(%s)", scalar),
+			fmt.Sprintf("MAX(%s)", scalar),
+			fmt.Sprintf("COUNT(%s)", scalar),
+			fmt.Sprintf("COUNT(%s)", numeric(f)),
+		)
+		for _, kind := range []string{"numMin", "numMax", "textMin", "textMax", "scalars", "numerics"} {
+			columns = append(columns, statColumn{kind, f})
+		}
+	}
+	aggSQL = "SELECT " + strings.Join(exprs, ", ") + " FROM records r WHERE " + where.String()
+	for _, f := range req.GroupBy {
+		groupSQLs = append(groupSQLs, fmt.Sprintf(
+			"SELECT CASE WHEN jsonb_typeof(r.data->'%s') IN ('string','number','boolean') THEN r.data->>'%s' END, COUNT(*) "+
+				"FROM records r WHERE %s GROUP BY 1",
+			f, f, where.String()))
+	}
+	return aggSQL, groupSQLs, args, columns
+}
+
+func collectionStatsSQL(org, coll string, q Query, req StatsRequest) (StatsResult, error) {
+	aggSQL, groupSQLs, args, columns := buildStatsSQL(org, coll, q, req)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	result := newStatsResult(req)
+	// Scan destinations typed per column kind.
+	var count int64
+	sums := map[string]*float64{}
+	avgs := map[string]**float64{}
+	extrema := map[string]*struct {
+		numMin, numMax   *float64
+		textMin, textMax *string
+		scalars          int64
+		numerics         int64
+	}{}
+	dest := make([]any, 0, len(columns))
+	for _, col := range columns {
+		switch col.kind {
+		case "count":
+			dest = append(dest, &count)
+		case "sum":
+			v := new(float64)
+			sums[col.field] = v
+			dest = append(dest, v)
+		case "avg":
+			v := new(*float64)
+			avgs[col.field] = v
+			dest = append(dest, v)
+		default:
+			e := extrema[col.field]
+			if e == nil {
+				e = &struct {
+					numMin, numMax   *float64
+					textMin, textMax *string
+					scalars          int64
+					numerics         int64
+				}{}
+				extrema[col.field] = e
+			}
+			switch col.kind {
+			case "numMin":
+				dest = append(dest, &e.numMin)
+			case "numMax":
+				dest = append(dest, &e.numMax)
+			case "textMin":
+				dest = append(dest, &e.textMin)
+			case "textMax":
+				dest = append(dest, &e.textMax)
+			case "scalars":
+				dest = append(dest, &e.scalars)
+			case "numerics":
+				dest = append(dest, &e.numerics)
+			}
+		}
+	}
+	countQuery() // aggregates in one query
+	if err := pool.QueryRow(ctx, aggSQL, args...).Scan(dest...); err != nil {
+		return StatsResult{}, err
+	}
+	result.Count = int(count)
+	for f, v := range sums {
+		result.Sums[f] = *v
+	}
+	for f, v := range avgs {
+		result.Avgs[f] = *v
+	}
+	for _, f := range req.Mins {
+		if e := extrema[f]; e != nil && e.scalars > 0 {
+			if e.numerics == e.scalars {
+				result.Mins[f] = *e.numMin
+			} else {
+				result.Mins[f] = *e.textMin
+			}
+		}
+	}
+	for _, f := range req.Maxs {
+		if e := extrema[f]; e != nil && e.scalars > 0 {
+			if e.numerics == e.scalars {
+				result.Maxs[f] = *e.numMax
+			} else {
+				result.Maxs[f] = *e.textMax
+			}
+		}
+	}
+	for i, f := range req.GroupBy {
+		countQuery() // one GROUP BY per requested field
+		rows, err := pool.Query(ctx, groupSQLs[i], args...)
+		if err != nil {
+			return StatsResult{}, err
+		}
+		for rows.Next() {
+			var value *string
+			var n int64
+			if err := rows.Scan(&value, &n); err != nil {
+				rows.Close()
+				return StatsResult{}, err
+			}
+			key := "null"
+			if value != nil {
+				key = *value
+			}
+			result.Groups[f][key] = int(n)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return StatsResult{}, err
+		}
+		rows.Close()
+	}
+	return result, nil
 }

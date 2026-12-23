@@ -1,5 +1,5 @@
 # Self-host deployment: Next.js standalone server + Go route.go API
-# in one image. The builder needs bun (install/build) and a Go 1.24+
+# in one image. The builder needs bun (install/build) and a Go 1.26+
 # toolchain (next build compiles app/api/**/route.go to a native
 # executable); the runtime image is Node only, because standalone
 # output carries that Go executable with it.
@@ -19,7 +19,7 @@
 # at this host (see docs/NEXTJS_GO_PRISMA_DESIGN.md § Deploy).
 
 FROM oven/bun:1 AS builder
-COPY --from=golang:1.24-bookworm /usr/local/go /usr/local/go
+COPY --from=golang:1.26-bookworm /usr/local/go /usr/local/go
 ENV PATH="/usr/local/go/bin:${PATH}"
 WORKDIR /app
 

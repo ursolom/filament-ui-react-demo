@@ -6,7 +6,10 @@ import {
   orderItemInputs,
   orderItemsField,
 } from './schemas/OrderFormSchema';
-import { OrderStatsWidget } from './widgets/OrderStatsWidget';
+import {
+  OrderStatsWidget,
+  OrderStatsQuery,
+} from './widgets/OrderStatsWidget';
 import {
   num,
   str,
@@ -30,6 +33,7 @@ import {
   ORDER_STATUS,
   enumOption,
 } from 'filament-ui-react/state';
+import { orderGlobalSearch } from '../meta';
 
 /** Ship overwrites the order notes with the entered value (or null). */
 function shipOrder(
@@ -198,6 +202,7 @@ export const OrderResource: ResourceDef = {
   // filtered table query.
 
   headerStats: OrderStatsWidget,
+  headerStatsQuery: OrderStatsQuery,
 
   createDefaults: () => ({
     // 'OR-' . random_int(100000, 999999)
@@ -408,14 +413,5 @@ export const OrderResource: ResourceDef = {
 
   relationManagers: [paymentsRelationManager],
 
-  globalSearch: {
-    attributes: (record, ctx) => [
-      str(record.number),
-      ctx.rel('customers', record.customerId, 'name'),
-    ],
-    detail: (record, ctx) => {
-      const customer = ctx.rel('customers', record.customerId, 'name');
-      return customer ? { label: 'Customer', value: customer } : undefined;
-    },
-  },
+  globalSearch: orderGlobalSearch,
 };

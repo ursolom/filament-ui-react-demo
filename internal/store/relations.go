@@ -21,6 +21,8 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+
+	"filament-ui-react-demo/internal/tenant"
 )
 
 // BelongsTo is one includable belongsTo relation.
@@ -95,7 +97,12 @@ func LabelFieldFor(coll string) string {
 // recordLabel is the display label of one record: its label field,
 // else the first present of name/title/number/reference, else id.
 func recordLabel(coll string, rec map[string]any) string {
-	for _, f := range []string{LabelFieldFor(coll), "name", "title", "number", "reference", "id"} {
+	// Sequential checks, no slice literal: this runs per search hit
+	// and per option, and the literal allocated on every call.
+	if s, ok := rec[LabelFieldFor(coll)].(string); ok && s != "" {
+		return s
+	}
+	for _, f := range [5]string{"name", "title", "number", "reference", "id"} {
 		if s, ok := rec[f].(string); ok && s != "" {
 			return s
 		}
@@ -109,6 +116,9 @@ func recordLabel(coll string, rec map[string]any) string {
 func resolveIncludes(coll string, include []string) ([]BelongsTo, error) {
 	if len(include) == 0 {
 		return nil, nil
+	}
+	if len(include) > maxIncludes {
+		return nil, fmt.Errorf("%w: at most %d includes", ErrInvalidQuery, maxIncludes)
 	}
 	known := map[string]BelongsTo{}
 	for _, r := range belongsToRelations[coll] {
@@ -175,6 +185,9 @@ func projectDTO(rec map[string]any, fields []string, labels map[string]any) map[
 
 // validateFields rejects malformed projection field names.
 func validateFields(fields []string) error {
+	if len(fields) > maxFields {
+		return fmt.Errorf("%w: at most %d fields", ErrInvalidQuery, maxFields)
+	}
 	for _, f := range fields {
 		if !ValidField(f) {
 			return fmt.Errorf("%w: invalid field %q", ErrInvalidQuery, f)
@@ -185,7 +198,7 @@ func validateFields(fields []string) error {
 
 // enrichLabels resolves include labels for a page of records in one
 // batched pass per target collection (memory path). Caller holds mu.
-func enrichLabelsLocked(records []map[string]any, rels []BelongsTo) []map[string]any {
+func enrichLabelsLocked(org string, records []map[string]any, rels []BelongsTo) []map[string]any {
 	if len(rels) == 0 {
 		return records
 	}
@@ -199,7 +212,7 @@ func enrichLabelsLocked(records []map[string]any, rels []BelongsTo) []map[string
 		m := map[string]string{}
 		if recs, ok := entitiesLocked()[rel.Target].(map[string]any); ok {
 			for id, raw := range recs {
-				if rec, ok := raw.(map[string]any); ok {
+				if rec, ok := raw.(map[string]any); ok && recordOrg(rel.Target, rec) == org {
 					m[id] = recordLabel(rel.Target, rec)
 				}
 			}
@@ -232,9 +245,13 @@ type Option struct {
 // endpoint behind relation selects: limit+query, never a dump.
 // limit defaults to 20 and is capped at 50 by the handler's
 // validation; labelField overrides the collection's label field.
-func Options(coll, q string, limit int, labelField string) ([]Option, int, bool, error) {
+func Options(org, coll, q string, limit int, labelField string) ([]Option, int, bool, error) {
+	org = tenant.Normalize(org)
 	if labelField != "" && !ValidField(labelField) {
 		return nil, 0, false, fmt.Errorf("%w: invalid labelField %q", ErrInvalidQuery, labelField)
+	}
+	if len(q) > maxSearchLen {
+		return nil, 0, false, fmt.Errorf("%w: search exceeds %d characters", ErrInvalidQuery, maxSearchLen)
 	}
 	if limit < 1 {
 		limit = 20
@@ -247,11 +264,11 @@ func Options(coll, q string, limit int, labelField string) ([]Option, int, bool,
 		return nil, 0, false, nil
 	}
 	countQuery()
-	needle := strings.ToLower(strings.TrimSpace(q))
+	needle := newSearchNeedle(strings.TrimSpace(q))
 	opts := []Option{}
 	for id, raw := range recs {
 		rec, ok := raw.(map[string]any)
-		if !ok {
+		if !ok || recordOrg(coll, rec) != org {
 			continue
 		}
 		label := recordLabel(coll, rec)
@@ -260,7 +277,7 @@ func Options(coll, q string, limit int, labelField string) ([]Option, int, bool,
 				label = s
 			}
 		}
-		if needle != "" && !strings.Contains(strings.ToLower(label), needle) {
+		if needle.raw != "" && !needle.contains(label) {
 			continue
 		}
 		opts = append(opts, Option{Value: id, Label: label})
@@ -283,7 +300,8 @@ func Options(coll, q string, limit int, labelField string) ([]Option, int, bool,
 // BadgeCounts is the sidebar badge payload: the six nav predicates
 // computed server-side in one pass, so the chrome never needs the
 // underlying collections. Mirrors navBadges() in the package.
-func BadgeCounts() map[string]int {
+func BadgeCounts(org string) map[string]int {
+	org = tenant.Normalize(org)
 	ensureLoaded()
 	mu.RLock()
 	defer mu.RUnlock()
@@ -292,7 +310,7 @@ func BadgeCounts() map[string]int {
 		n := 0
 		recs, _ := entitiesLocked()[coll].(map[string]any)
 		for _, raw := range recs {
-			if rec, ok := raw.(map[string]any); ok && keep(rec) {
+			if rec, ok := raw.(map[string]any); ok && recordOrg(coll, rec) == org && keep(rec) {
 				n++
 			}
 		}
@@ -317,7 +335,8 @@ func BadgeCounts() map[string]int {
 }
 
 // GetDTO returns one record DTO with include labels / projection.
-func GetDTO(coll, id string, include, fields []string) (map[string]any, bool, error) {
+func GetDTO(org, coll, id string, include, fields []string) (map[string]any, bool, error) {
+	org = tenant.Normalize(org)
 	if err := validateFields(fields); err != nil {
 		return nil, false, err
 	}
@@ -333,11 +352,11 @@ func GetDTO(coll, id string, include, fields []string) (map[string]any, bool, er
 		return nil, false, nil
 	}
 	raw, ok := recs[id].(map[string]any)
-	if !ok {
+	if !ok || recordOrg(coll, raw) != org {
 		return nil, false, nil
 	}
 	countQuery()
-	rec := enrichLabelsLocked([]map[string]any{raw}, rels)[0]
+	rec := enrichLabelsLocked(org, []map[string]any{raw}, rels)[0]
 	if len(fields) > 0 {
 		labels := map[string]any{}
 		for _, rel := range rels {
@@ -347,6 +366,10 @@ func GetDTO(coll, id string, include, fields []string) (map[string]any, bool, er
 	}
 	return rec, true, nil
 }
+
+// maxSearchCollections caps ?collections= repetitions (the seed
+// has 23 collections; 32 leaves headroom without amplification).
+const maxSearchCollections = 32
 
 // SearchHit is one global-search DTO: collection + id + label only,
 // never the whole record.
@@ -359,7 +382,8 @@ type SearchHit struct {
 // SearchScoped is global search limited to the named collections
 // (empty = all), at most limit hits per collection. Unknown
 // collection names are a client error.
-func SearchScoped(q string, limit int, collections []string) ([]SearchHit, error) {
+func SearchScoped(org, q string, limit int, collections []string) ([]SearchHit, error) {
+	org = tenant.Normalize(org)
 	if limit < 1 {
 		limit = 10
 	}
@@ -377,24 +401,37 @@ func SearchScoped(q string, limit int, collections []string) ([]SearchHit, error
 	if strings.TrimSpace(q) == "" {
 		return hits, nil
 	}
+	// Bound the amplification one request can ask for: the same
+	// collection repeated in ?collections= would otherwise be
+	// rescanned (and its hits re-emitted) once per repetition.
+	if len(q) > maxSearchLen {
+		return nil, fmt.Errorf("%w: search exceeds %d characters", ErrInvalidQuery, maxSearchLen)
+	}
+	if len(targets) > maxSearchCollections {
+		return nil, fmt.Errorf("%w: at most %d collections", ErrInvalidQuery, maxSearchCollections)
+	}
 	countQuery()
+	needle := newSearchNeedle(q)
+	var sel idSelection
 	for _, coll := range targets {
 		recs, known := entitiesLocked()[coll].(map[string]any)
 		if !known {
 			return nil, fmt.Errorf("%w: unknown collection %q", ErrInvalidQuery, coll)
 		}
-		found := []SearchHit{}
+		// Keep only the smallest limit matching ids (the hits the
+		// old collect-sort-truncate returned); labels are resolved
+		// for kept hits only, not for every match.
+		sel.reset(limit)
 		for id, raw := range recs {
 			rec, ok := raw.(map[string]any)
-			if ok && recordMatches(rec, q) {
-				found = append(found, SearchHit{coll, id, recordLabel(coll, rec)})
+			if ok && recordOrg(coll, rec) == org && recordMatchesNeedle(rec, needle) {
+				sel.offer(id)
 			}
 		}
-		sort.Slice(found, func(i, j int) bool { return found[i].ID < found[j].ID })
-		if len(found) > limit {
-			found = found[:limit]
+		for _, id := range sel.ids {
+			rec, _ := recs[id].(map[string]any)
+			hits = append(hits, SearchHit{coll, id, recordLabel(coll, rec)})
 		}
-		hits = append(hits, found...)
 	}
 	return hits, nil
 }

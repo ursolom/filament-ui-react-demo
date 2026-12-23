@@ -19,6 +19,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"filament-ui-react-demo/internal/httpx"
@@ -32,9 +33,10 @@ const CookieName = "demo_session"
 // Password hashing parameters. The encoded form is
 // pbkdf2$<iterations>$<salt base64>$<derived key base64>.
 const (
-	pbkdf2Iterations = 210000
-	pbkdf2KeyLength  = 32
-	saltLength       = 16
+	pbkdf2Iterations    = 210000
+	maxPBKDF2Iterations = 2000000
+	pbkdf2KeyLength     = 32
+	saltLength          = 16
 )
 
 // Session lifetimes. "Remember me" keeps the cookie for 7 days;
@@ -45,16 +47,29 @@ const (
 	sessionTokenTTL = 12 * time.Hour
 )
 
-// devSecret signs tokens when AUTH_SECRET is not set. It is a public,
-// documented development fallback only — set AUTH_SECRET in any real
-// deployment so tokens cannot be forged from this source.
-const devSecret = "filament-ui-react-dev-auth-secret-do-not-use-in-production"
+// ephemeralSecret signs tokens when AUTH_SECRET is not set. It is
+// random per process — never a value from this source, which anyone
+// could use to forge a session for any user id. The trade-off is
+// deliberate and fail-secure: sessions reset on restart and do not
+// verify across instances, so a real deployment must set
+// AUTH_SECRET (see .env.example); local development just works.
+var ephemeralSecret = sync.OnceValue(func() []byte {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		// Without randomness there is no safe fallback secret.
+		panic("auth: cannot generate ephemeral secret: " + err.Error())
+	}
+	fmt.Fprintln(os.Stderr,
+		"auth: AUTH_SECRET not set; using an ephemeral per-process secret "+
+			"(sessions reset on restart — set AUTH_SECRET in production)")
+	return b
+})
 
 func secret() []byte {
 	if s := os.Getenv("AUTH_SECRET"); s != "" {
 		return []byte(s)
 	}
-	return []byte(devSecret)
+	return ephemeralSecret()
 }
 
 // HashPassword returns the encoded PBKDF2-HMAC-SHA256 hash of password
@@ -82,15 +97,19 @@ func VerifyPassword(password, encoded string) bool {
 		return false
 	}
 	iterations, err := strconv.Atoi(parts[1])
-	if err != nil || iterations <= 0 {
+	// Bounds, not just positivity: the iteration count comes from
+	// the stored hash, and an absurd value (corrupt or tampered
+	// row) must not turn one login attempt into unbounded CPU.
+	// The cap leaves ~10x headroom over the current cost.
+	if err != nil || iterations <= 0 || iterations > maxPBKDF2Iterations {
 		return false
 	}
 	salt, err := base64.StdEncoding.DecodeString(parts[2])
-	if err != nil || len(salt) == 0 {
+	if err != nil || len(salt) < 8 || len(salt) > 64 {
 		return false
 	}
 	want, err := base64.StdEncoding.DecodeString(parts[3])
-	if err != nil || len(want) == 0 {
+	if err != nil || len(want) < 16 || len(want) > 64 {
 		return false
 	}
 	got, err := pbkdf2.Key(sha256.New, password, salt, iterations, len(want))
@@ -100,11 +119,13 @@ func VerifyPassword(password, encoded string) bool {
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
-// IssueToken builds a session token: userId.expUnix.hmacSHA256hex,
-// where the HMAC covers "userId.expUnix" keyed with AUTH_SECRET
-// (or the documented dev fallback).
-func IssueToken(userID string, expires time.Time) string {
-	payload := userID + "." + strconv.FormatInt(expires.Unix(), 10)
+// IssueToken builds a session token:
+// userId.organizationId.expUnix.hmacSHA256hex, where the HMAC
+// covers everything before it. The organization rides in the
+// signed token; Dispatch also checks it against the user record,
+// so a token cannot outlive an organization change.
+func IssueToken(userID, organizationID string, expires time.Time) string {
+	payload := userID + "." + organizationID + "." + strconv.FormatInt(expires.Unix(), 10)
 	return payload + "." + sign(payload)
 }
 
@@ -114,27 +135,40 @@ func sign(payload string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// VerifyToken checks the signature (constant-time) and expiry of a
-// token and returns the user id it was issued for.
-func VerifyToken(token string, now time.Time) (string, bool) {
+// VerifyToken checks the signature (constant-time) and expiry of
+// a token and returns the user and organization ids it was issued
+// for. Legacy three-part tokens (userId.expUnix.hmac, issued
+// before tenant isolation) still verify with an empty
+// organization, which callers resolve from the user record —
+// existing demo sessions keep working across the upgrade.
+func VerifyToken(token string, now time.Time) (string, string, bool) {
 	parts := strings.Split(token, ".")
-	if len(parts) != 3 || parts[0] == "" {
-		return "", false
+	var userID, organizationID, expPart, sigPart string
+	switch len(parts) {
+	case 4:
+		userID, organizationID, expPart, sigPart = parts[0], parts[1], parts[2], parts[3]
+	case 3:
+		userID, expPart, sigPart = parts[0], parts[1], parts[2]
+	default:
+		return "", "", false
 	}
-	payload := parts[0] + "." + parts[1]
-	got, err := hex.DecodeString(parts[2])
+	if userID == "" {
+		return "", "", false
+	}
+	payload := strings.Join(parts[:len(parts)-1], ".")
+	got, err := hex.DecodeString(sigPart)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	want, err := hex.DecodeString(sign(payload))
 	if err != nil || subtle.ConstantTimeCompare(got, want) != 1 {
-		return "", false
+		return "", "", false
 	}
-	exp, err := strconv.ParseInt(parts[1], 10, 64)
+	exp, err := strconv.ParseInt(expPart, 10, 64)
 	if err != nil || now.Unix() >= exp {
-		return "", false
+		return "", "", false
 	}
-	return parts[0], true
+	return userID, organizationID, true
 }
 
 // ErrInvalidInput marks validation failures safe to show the client.
@@ -176,7 +210,7 @@ func cookieAttrs(r *http.Request) (http.SameSite, bool) {
 // demo_session cookie: HttpOnly, Path=/, SameSite per cookieAttrs,
 // MaxAge 7 days when remember is set, otherwise a browser-session
 // cookie.
-func SetSessionCookie(w http.ResponseWriter, r *http.Request, userID string, remember bool) {
+func SetSessionCookie(w http.ResponseWriter, r *http.Request, userID, organizationID string, remember bool) {
 	ttl := sessionTokenTTL
 	maxAge := 0 // 0 = session cookie
 	if remember {
@@ -186,7 +220,7 @@ func SetSessionCookie(w http.ResponseWriter, r *http.Request, userID string, rem
 	sameSite, secure := cookieAttrs(r)
 	http.SetCookie(w, &http.Cookie{
 		Name:     CookieName,
-		Value:    IssueToken(userID, time.Now().Add(ttl)),
+		Value:    IssueToken(userID, organizationID, time.Now().Add(ttl)),
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: true,
@@ -211,12 +245,13 @@ func ClearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// SessionUserID verifies the request's session cookie and returns the
-// user id, or false when the cookie is missing, forged, or expired.
-func SessionUserID(r *http.Request) (string, bool) {
+// Session verifies the request's session cookie and returns the
+// user and organization ids, or false when the cookie is missing,
+// forged, or expired. A legacy token returns an empty organization.
+func Session(r *http.Request) (string, string, bool) {
 	c, err := r.Cookie(CookieName)
 	if err != nil || c.Value == "" {
-		return "", false
+		return "", "", false
 	}
 	return VerifyToken(c.Value, time.Now())
 }

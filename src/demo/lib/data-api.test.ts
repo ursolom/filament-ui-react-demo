@@ -9,7 +9,9 @@ import {
   PAGE_SIZE_OPTIONS,
   buildListUrl,
   buildOptionsUrl,
+  buildStatsUrl,
   fetchListPage,
+  fetchSearch,
   includeFor,
   mapTableQuery,
 } from './data-api';
@@ -117,5 +119,219 @@ describe('route data plan', () => {
 
   test('auth routes load nothing', () => {
     assert.equal(routeDataPlan('/admin/login').kind, 'none');
+  });
+});
+
+describe('non-scalar filters', () => {
+  const baseQuery = {
+    search: '',
+    columnSearch: {},
+    sortDirection: 'asc' as const,
+    page: 1,
+    perPage: 10,
+  };
+
+  test('multi/range/query serialize to the Go contract', () => {
+    const url = buildListUrl('orders', {
+      page: 1,
+      perPage: 10,
+      filters: {
+        status: ['new', 'processing'],
+        totalPrice: { from: '10', to: '99' },
+        query: {
+          type: 'group',
+          boolean: 'and',
+          rules: [
+            { type: 'constraint', field: 'status', operator: 'eq', value: 'new' },
+          ],
+        },
+      },
+    });
+    const params = new URLSearchParams(url.slice(url.indexOf('?') + 1));
+    assert.deepEqual(params.getAll('filter[status][]'), ['new', 'processing']);
+    assert.equal(params.get('filter[totalPrice][from]'), '10');
+    assert.equal(params.get('filter[totalPrice][to]'), '99');
+    assert.deepEqual(JSON.parse(params.get('filter[query]')!), {
+      type: 'group',
+      boolean: 'and',
+      rules: [
+        { type: 'constraint', field: 'status', operator: 'eq', value: 'new' },
+      ],
+    });
+  });
+
+  test('mapTableQuery maps multi-select and date ranges', () => {
+    const mapped = mapTableQuery(
+      'orders',
+      {
+        ...baseQuery,
+        filters: {
+          status: ['new', 'processing'],
+          createdAt: { from: '2026-01-01', until: '2026-01-31' },
+          trashed: 'only',
+        },
+      },
+      [
+        { name: 'status', kind: 'multi-select' },
+        { name: 'createdAt', kind: 'filter' },
+        { name: 'trashed', kind: 'trashed' },
+      ],
+    );
+    assert.deepEqual(mapped.filters.status, ['new', 'processing']);
+    // Datetime field: date-only `to` becomes end-of-day.
+    assert.deepEqual(mapped.filters.createdAt, {
+      from: '2026-01-01',
+      to: '2026-01-31T23:59:59.999Z',
+    });
+    assert.deepEqual(mapped.filters.query, {
+      type: 'constraint',
+      field: 'deletedAt',
+      operator: 'isNotEmpty',
+    });
+    assert.deepEqual(mapped.unmapped, []);
+  });
+
+  test('mapTableQuery maps publishedFrom/publishedUntil and date_range attribute', () => {
+    const post = mapTableQuery(
+      'posts',
+      {
+        ...baseQuery,
+        filters: {
+          publishedAt: { publishedFrom: '2026-01-01', publishedUntil: '2026-02-01' },
+        },
+      },
+      [{ name: 'publishedAt', kind: 'filter' }],
+    );
+    assert.deepEqual(post.filters.publishedAt, {
+      from: '2026-01-01',
+      to: '2026-02-01T23:59:59.999Z',
+    });
+    const timesheet = mapTableQuery(
+      'timesheets',
+      { ...baseQuery, filters: { date_range: { from: '2026-01-05', until: '2026-01-11' } } },
+      [{ name: 'date_range', kind: 'filter', attribute: 'date' }],
+    );
+    // Plain date field keeps the inclusive date bound.
+    assert.deepEqual(timesheet.filters.date, {
+      from: '2026-01-05',
+      to: '2026-01-11',
+    });
+  });
+
+  test('trashed defaults to without-trashed scope', () => {
+    const mapped = mapTableQuery(
+      'orders',
+      { ...baseQuery, filters: {} },
+      [{ name: 'trashed', kind: 'trashed' }],
+    );
+    assert.deepEqual(mapped.filters.query, {
+      type: 'constraint',
+      field: 'deletedAt',
+      operator: 'isEmpty',
+    });
+    const withTrashed = mapTableQuery(
+      'orders',
+      { ...baseQuery, filters: { trashed: 'with' } },
+      [{ name: 'trashed', kind: 'trashed' }],
+    );
+    assert.equal(withTrashed.filters.query, undefined);
+  });
+
+  test('query-builder package operators translate to Go operators', () => {
+    const mapped = mapTableQuery(
+      'products',
+      {
+        ...baseQuery,
+        filters: {
+          queryBuilder: {
+            type: 'group',
+            boolean: 'or',
+            rules: [
+              { type: 'constraint', field: 'name', operator: 'contains', value: 'wid' },
+              { type: 'constraint', field: 'price', operator: '>=', value: '100' },
+              { type: 'constraint', field: 'isVisible', operator: 'isTrue' },
+              { type: 'constraint', field: 'publishedAt', operator: 'on', value: '2026-01-15' },
+              { type: 'constraint', field: 'sku', operator: 'startsWith', value: 'AB' },
+              { type: 'constraint', field: 'barcode', operator: 'isEmpty' },
+            ],
+          },
+        },
+      },
+      [
+        {
+          name: 'queryBuilder',
+          kind: 'query-builder',
+          constraints: [
+            { name: 'name', type: 'text' },
+            { name: 'price', type: 'number' },
+            { name: 'isVisible', type: 'boolean' },
+            { name: 'publishedAt', type: 'date' },
+            { name: 'sku', type: 'text' },
+            { name: 'barcode', type: 'text' },
+          ],
+        },
+      ],
+    );
+    assert.deepEqual(mapped.filters.query, {
+      type: 'group',
+      boolean: 'or',
+      rules: [
+        { type: 'constraint', field: 'name', operator: 'contains', value: 'wid' },
+        { type: 'constraint', field: 'price', operator: 'gte', value: 100 },
+        { type: 'constraint', field: 'isVisible', operator: 'eq', value: true },
+        {
+          type: 'group',
+          boolean: 'and',
+          rules: [
+            { type: 'constraint', field: 'publishedAt', operator: 'gte', value: '2026-01-15' },
+            { type: 'constraint', field: 'publishedAt', operator: 'lt', value: '2026-01-16' },
+          ],
+        },
+        { type: 'constraint', field: 'barcode', operator: 'isEmpty' },
+      ],
+    });
+    // startsWith has no Go operator: dropped and reported.
+    assert.deepEqual(mapped.unmapped, ['queryBuilder']);
+  });
+
+  test('stats URL carries search/filters/agg/groupBy, no listing params', () => {
+    const url = buildStatsUrl('orders', {
+      search: 'acme',
+      filters: { status: ['new', 'processing'], totalPrice: { from: '10' } },
+      agg: ['count', 'sum:totalPrice', 'avg:totalPrice'],
+      groupBy: ['status'],
+    });
+    assert.match(url, /^\/api\/collections\/orders\/stats\?/);
+    const params = new URLSearchParams(url.slice(url.indexOf('?') + 1));
+    assert.equal(params.get('search'), 'acme');
+    assert.deepEqual(params.getAll('filter[status][]'), ['new', 'processing']);
+    assert.equal(params.get('filter[totalPrice][from]'), '10');
+    assert.equal(params.get('agg'), 'count,sum:totalPrice,avg:totalPrice');
+    assert.equal(params.get('groupBy'), 'status');
+    assert.equal(params.get('page'), null);
+    assert.equal(params.get('perPage'), null);
+    assert.equal(params.get('sort'), null);
+  });
+
+  test('fetchSearch resolves null on failure, [] on no hits', async () => {
+    const original = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () =>
+        new Response('nope', { status: 503 })) as typeof fetch;
+      assert.equal(await fetchSearch('acme', ['orders']), null);
+      globalThis.fetch = (async () => {
+        throw new Error('offline');
+      }) as typeof fetch;
+      assert.equal(await fetchSearch('acme', ['orders']), null);
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })) as typeof fetch;
+      assert.deepEqual(await fetchSearch('acme', ['orders']), []);
+      assert.deepEqual(await fetchSearch('  ', ['orders']), []);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });

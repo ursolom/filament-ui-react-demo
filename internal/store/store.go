@@ -24,9 +24,11 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +37,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"filament-ui-react-demo/internal/db"
+	"filament-ui-react-demo/internal/tenant"
 )
 
 //go:embed seed.json
@@ -47,9 +50,64 @@ type Envelope map[string]any
 // continuous writes still flush at least this often.
 var persistDebounce = 250 * time.Millisecond // var so tests can widen the window
 
+// DefaultOrganizationID / SecondOrganizationID re-export the
+// tenant ids for callers of this package.
+const (
+	DefaultOrganizationID = tenant.DefaultID
+	SecondOrganizationID  = tenant.SecondID
+)
+
+// recordKey identifies one record. Ids are globally unique across
+// organizations (the records primary key is (collection, id));
+// organizationID is carried so persistence writes the tenant
+// column and scoped resets only delete their own rows. Every read
+// and write additionally predicates on the caller's organization,
+// so a record of another organization is indistinguishable from a
+// missing one.
 type recordKey struct {
-	collection string
-	id         string
+	collection     string
+	organizationID string
+	id             string
+}
+
+func keyOf(collection string, rec map[string]any) recordKey {
+	id, _ := rec["id"].(string)
+	return recordKey{collection, tenant.Of(collection, rec), id}
+}
+
+// normalizeEnvelope stamps organizationId on every record and
+// notification that lacks one (legacy data belongs to the default
+// organization; a teams record is its own organization).
+func normalizeEnvelope(e Envelope) Envelope {
+	if e == nil {
+		return e
+	}
+	if ents, ok := e["entities"].(map[string]any); ok {
+		for coll, raw := range ents {
+			if recs, ok := raw.(map[string]any); ok {
+				for id, r := range recs {
+					if rec, ok := r.(map[string]any); ok {
+						if _, has := rec["id"]; !has {
+							rec["id"] = id
+						}
+						rec[tenant.Field] = tenant.Of(coll, rec)
+					}
+				}
+			}
+		}
+	}
+	if notes, ok := e["databaseNotifications"].(map[string]any); ok {
+		for _, r := range notes {
+			if rec, ok := r.(map[string]any); ok {
+				rec[tenant.Field] = tenant.Of("", rec)
+			}
+		}
+	}
+	return e
+}
+
+func recordOrg(collection string, rec map[string]any) string {
+	return tenant.Of(collection, rec)
 }
 
 // persistSnapshot is one coalesced flush: the app_state document
@@ -60,6 +118,7 @@ type persistSnapshot struct {
 	upserts     map[recordKey][]byte
 	deletes     map[recordKey]bool
 	fullSync    bool
+	fullSyncOrg string // "" = every organization (first seed)
 	fullRecords map[recordKey][]byte
 }
 
@@ -81,6 +140,8 @@ var (
 	pendingUpserts = map[recordKey][]byte{}
 	pendingDeletes = map[recordKey]bool{}
 	pendingFull    bool
+	pendingFullOrg string
+	pendingFullAll bool
 	flushTimer     *time.Timer
 	flushMu        sync.Mutex // serializes Flush executions
 
@@ -97,7 +158,17 @@ func ensureLoaded() {
 		if pool != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			_, _ = pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS app_state (id int PRIMARY KEY, data jsonb NOT NULL)`)
-			_, _ = pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS records (collection text NOT NULL, id text NOT NULL, data jsonb NOT NULL, PRIMARY KEY (collection, id))`)
+			_, _ = pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS records (collection text NOT NULL, id text NOT NULL, organization_id text NOT NULL DEFAULT 'team_1', data jsonb NOT NULL, PRIMARY KEY (collection, id))`)
+			// Converge a pre-tenant database (migration 0004 does
+			// the same for Prisma-managed installs): add the
+			// tenant column, backfill it from the record JSON
+			// (legacy rows belong to the default organization, a
+			// teams row to itself), and index the scoped access
+			// pattern every query now uses.
+			_, _ = pool.Exec(ctx, `ALTER TABLE records ADD COLUMN IF NOT EXISTS organization_id text NOT NULL DEFAULT 'team_1'`)
+			_, _ = pool.Exec(ctx, `UPDATE records SET organization_id = COALESCE(NULLIF(data->>'organizationId',''), CASE WHEN collection='teams' THEN id ELSE 'team_1' END) WHERE organization_id IS DISTINCT FROM COALESCE(NULLIF(data->>'organizationId',''), CASE WHEN collection='teams' THEN id ELSE 'team_1' END)`)
+			_, _ = pool.Exec(ctx, `CREATE INDEX IF NOT EXISTS records_org_collection_idx ON records (organization_id, collection, id)`)
+			_, _ = pool.Exec(ctx, `CREATE INDEX IF NOT EXISTS records_org_collection_status_idx ON records (organization_id, collection, ((data ->> 'status')))`)
 			var raw []byte
 			err := pool.QueryRow(ctx, `SELECT data FROM app_state WHERE id=1`).Scan(&raw)
 			if err == nil {
@@ -112,9 +183,10 @@ func ensureLoaded() {
 					// the envelope instead.
 					if rows, rerr := loadRecords(ctx); rerr == nil && len(rows) > 0 {
 						mergeRecords(state, rows)
+						normalizeEnvelope(state)
 					} else {
 						cancel()
-						scheduleFullSync()
+						scheduleFullSync("")
 						Flush()
 						return
 					}
@@ -128,7 +200,7 @@ func ensureLoaded() {
 		if persistEnabled {
 			// First boot against an empty database: persist the
 			// seed synchronously so it is durable before serving.
-			scheduleFullSync()
+			scheduleFullSync("")
 			Flush()
 		}
 	})
@@ -137,7 +209,7 @@ func ensureLoaded() {
 func seed() Envelope {
 	var e Envelope
 	_ = json.Unmarshal(seedJSON, &e)
-	return e
+	return normalizeEnvelope(e)
 }
 
 // Load returns the current envelope, seeding on first use. The map
@@ -152,7 +224,7 @@ func Load() Envelope {
 
 // scheduleLocked records pending changes and arms the flush timer.
 // Callers may hold mu; pmu is taken briefly inside.
-func scheduleLocked(stateDirty bool, upserts map[recordKey][]byte, deletes map[recordKey]bool, fullSync bool) {
+func scheduleLocked(stateDirty bool, upserts map[recordKey][]byte, deletes map[recordKey]bool, fullSyncOrg string, fullSyncAll bool) {
 	if !persistEnabled {
 		return
 	}
@@ -169,8 +241,15 @@ func scheduleLocked(stateDirty bool, upserts map[recordKey][]byte, deletes map[r
 		pendingDeletes[k] = true
 		delete(pendingUpserts, k)
 	}
-	if fullSync {
+	if fullSyncAll {
 		pendingFull = true
+		pendingFullAll = true
+	} else if fullSyncOrg != "" {
+		if pendingFull && !pendingFullAll && pendingFullOrg != fullSyncOrg {
+			pendingFullAll = true // two scoped resets coalesce to all
+		}
+		pendingFull = true
+		pendingFullOrg = fullSyncOrg
 	}
 	if flushTimer == nil {
 		flushTimer = time.AfterFunc(persistDebounce, func() {
@@ -182,8 +261,14 @@ func scheduleLocked(stateDirty bool, upserts map[recordKey][]byte, deletes map[r
 	}
 }
 
-func scheduleFullSync() {
-	scheduleLocked(true, nil, nil, true)
+// scheduleFullSync schedules a full records rebuild: every
+// organization on first seed, or only org's rows for a scoped reset.
+func scheduleFullSync(org string) {
+	if org == "" {
+		scheduleLocked(true, nil, nil, "", true)
+	} else {
+		scheduleLocked(true, nil, nil, org, false)
+	}
 }
 
 // Flush writes all pending changes to Postgres now, draining writes
@@ -206,10 +291,15 @@ func Flush() {
 			deletes:  pendingDeletes,
 			fullSync: pendingFull,
 		}
+		if pendingFull && !pendingFullAll {
+			snap.fullSyncOrg = pendingFullOrg
+		}
 		stateDirty := pendingState
 		pendingUpserts = map[recordKey][]byte{}
 		pendingDeletes = map[recordKey]bool{}
 		pendingFull = false
+		pendingFullOrg = ""
+		pendingFullAll = false
 		pendingState = false
 		pmu.Unlock()
 
@@ -222,7 +312,7 @@ func Flush() {
 				snap.stateRaw, _ = json.Marshal(state)
 			}
 			if snap.fullSync {
-				snap.fullRecords = marshalAllRecords(state)
+				snap.fullRecords = marshalAllRecords(state, snap.fullSyncOrg)
 			}
 			mu.RUnlock()
 		}
@@ -236,14 +326,18 @@ func Flush() {
 	}
 }
 
-func marshalAllRecords(e Envelope) map[recordKey][]byte {
+func marshalAllRecords(e Envelope, org string) map[recordKey][]byte {
 	out := map[recordKey][]byte{}
 	ents, _ := e["entities"].(map[string]any)
 	for coll, recs := range ents {
 		m, _ := recs.(map[string]any)
-		for id, rec := range m {
+		for _, raw := range m {
+			rec, _ := raw.(map[string]any)
+			if rec == nil || (org != "" && recordOrg(coll, rec) != org) {
+				continue
+			}
 			b, _ := json.Marshal(rec)
-			out[recordKey{coll, id}] = b
+			out[keyOf(coll, rec)] = b
 		}
 	}
 	return out
@@ -262,21 +356,25 @@ func writeToDB(snap *persistSnapshot) error {
 			snap.stateRaw)
 	}
 	if snap.fullSync {
-		batch.Queue(`DELETE FROM records`)
+		if snap.fullSyncOrg != "" {
+			batch.Queue(`DELETE FROM records WHERE organization_id=$1`, snap.fullSyncOrg)
+		} else {
+			batch.Queue(`DELETE FROM records`)
+		}
 		for k, b := range snap.fullRecords {
 			batch.Queue(
-				`INSERT INTO records (collection, id, data) VALUES ($1,$2,$3) ON CONFLICT (collection,id) DO UPDATE SET data=EXCLUDED.data`,
-				k.collection, k.id, b)
+				`INSERT INTO records (collection, id, organization_id, data) VALUES ($1,$2,$3,$4) ON CONFLICT (collection,id) DO UPDATE SET organization_id=EXCLUDED.organization_id, data=EXCLUDED.data`,
+				k.collection, k.id, k.organizationID, b)
 		}
 	}
 	for k, b := range snap.upserts {
 		batch.Queue(
-			`INSERT INTO records (collection, id, data) VALUES ($1,$2,$3) ON CONFLICT (collection,id) DO UPDATE SET data=EXCLUDED.data`,
-			k.collection, k.id, b)
+			`INSERT INTO records (collection, id, organization_id, data) VALUES ($1,$2,$3,$4) ON CONFLICT (collection,id) DO UPDATE SET organization_id=EXCLUDED.organization_id, data=EXCLUDED.data WHERE records.organization_id=EXCLUDED.organization_id`,
+			k.collection, k.id, k.organizationID, b)
 	}
 	for k := range snap.deletes {
-		batch.Queue(`DELETE FROM records WHERE collection=$1 AND id=$2`,
-			k.collection, k.id)
+		batch.Queue(`DELETE FROM records WHERE collection=$1 AND id=$2 AND organization_id=$3`,
+			k.collection, k.id, k.organizationID)
 	}
 	if batch.Len() == 0 {
 		return nil
@@ -296,10 +394,11 @@ func writeToDB(snap *persistSnapshot) error {
 // plus the coalesced app_state document.
 func Save(e Envelope) {
 	ensureLoaded()
+	normalizeEnvelope(e)
 	mu.Lock()
 	upserts, deletes := diffRecords(state, e)
 	state = e
-	scheduleLocked(true, upserts, deletes, false)
+	scheduleLocked(true, upserts, deletes, "", false)
 	mu.Unlock()
 }
 
@@ -314,16 +413,25 @@ func diffRecords(old, new Envelope) (map[recordKey][]byte, map[recordKey]bool) {
 	for coll, recs := range newEnts {
 		newRecs, _ := recs.(map[string]any)
 		oldRecs, _ := oldEnts[coll].(map[string]any)
-		for id, rec := range newRecs {
-			if prev, ok := oldRecs[id]; ok && reflect.DeepEqual(prev, rec) {
+		for id, raw := range newRecs {
+			rec, _ := raw.(map[string]any)
+			if prev, ok := oldRecs[id]; ok && reflect.DeepEqual(prev, raw) {
 				continue
 			}
-			b, _ := json.Marshal(rec)
-			upserts[recordKey{coll, id}] = b
+			b, _ := json.Marshal(raw)
+			if rec != nil {
+				upserts[keyOf(coll, rec)] = b
+			} else {
+				upserts[recordKey{coll, tenant.DefaultID, id}] = b
+			}
 		}
-		for id := range oldRecs {
+		for id, raw := range oldRecs {
 			if _, ok := newRecs[id]; !ok {
-				deletes[recordKey{coll, id}] = true
+				if rec, ok := raw.(map[string]any); ok {
+					deletes[keyOf(coll, rec)] = true
+				} else {
+					deletes[recordKey{coll, tenant.DefaultID, id}] = true
+				}
 			}
 		}
 	}
@@ -332,21 +440,74 @@ func diffRecords(old, new Envelope) (map[recordKey][]byte, map[recordKey]bool) {
 			continue
 		}
 		oldRecs, _ := recs.(map[string]any)
-		for id := range oldRecs {
-			deletes[recordKey{coll, id}] = true
+		for id, raw := range oldRecs {
+			if rec, ok := raw.(map[string]any); ok {
+				deletes[keyOf(coll, rec)] = true
+			} else {
+				deletes[recordKey{coll, tenant.DefaultID, id}] = true
+			}
 		}
 	}
 	return upserts, deletes
 }
 
-// Reset reseeds and flushes synchronously, so the reseed (including
-// the full records rebuild) is durable before it returns and no
-// earlier pending write can resurrect pre-reset records afterwards.
-func Reset() Envelope {
+// Reset reseeds only org's records and notifications, preserving
+// every other organization's current data, and flushes
+// synchronously so the reseed is durable before it returns.
+func Reset(org string) Envelope {
+	org = tenant.Normalize(org)
 	ensureLoaded()
 	mu.Lock()
-	state = seed()
-	scheduleFullSync()
+	fresh := seed()
+	if state == nil {
+		state = fresh
+	} else {
+		ents := entitiesLocked()
+		if ents == nil {
+			ents = map[string]any{}
+			state["entities"] = ents
+		}
+		freshEnts, _ := fresh["entities"].(map[string]any)
+		for coll, raw := range ents {
+			recs, _ := raw.(map[string]any)
+			for id, r := range recs {
+				if rec, ok := r.(map[string]any); ok && recordOrg(coll, rec) == org {
+					delete(recs, id)
+				}
+			}
+			_ = coll
+		}
+		for coll, raw := range freshEnts {
+			recs, ok := ents[coll].(map[string]any)
+			if !ok {
+				recs = map[string]any{}
+				ents[coll] = recs
+			}
+			freshRecs, _ := raw.(map[string]any)
+			for id, r := range freshRecs {
+				if rec, ok := r.(map[string]any); ok && recordOrg(coll, rec) == org {
+					recs[id] = rec
+				}
+			}
+		}
+		notes, _ := state["databaseNotifications"].(map[string]any)
+		if notes == nil {
+			notes = map[string]any{}
+			state["databaseNotifications"] = notes
+		}
+		for id, r := range notes {
+			if rec, ok := r.(map[string]any); ok && recordOrg("", rec) == org {
+				delete(notes, id)
+			}
+		}
+		freshNotes, _ := fresh["databaseNotifications"].(map[string]any)
+		for id, r := range freshNotes {
+			if rec, ok := r.(map[string]any); ok && recordOrg("", rec) == org {
+				notes[id] = rec
+			}
+		}
+	}
+	scheduleFullSync(org)
 	current := state
 	mu.Unlock()
 	Flush()
@@ -375,14 +536,14 @@ func Collections() []string {
 
 // List returns records of a collection sorted by id, optionally
 // filtered by q (case-insensitive field search, see recordMatches).
-func List(coll, q string) ([]any, bool) {
+func List(org, coll, q string) ([]any, bool) {
 	ensureLoaded()
 	mu.RLock()
 	defer mu.RUnlock()
-	return listLocked(coll, q)
+	return listLocked(tenant.Normalize(org), coll, q)
 }
 
-func listLocked(coll, q string) ([]any, bool) {
+func listLocked(org, coll, q string) ([]any, bool) {
 	recs, ok := entitiesLocked()[coll].(map[string]any)
 	if !ok {
 		return nil, false
@@ -391,9 +552,14 @@ func listLocked(coll, q string) ([]any, bool) {
 		id  string
 		rec any
 	}
+	needle := newSearchNeedle(q)
 	entries := make([]entry, 0, len(recs))
-	for id, rec := range recs {
-		if q != "" && !recordMatches(rec, q) {
+	for id, raw := range recs {
+		rec, _ := raw.(map[string]any)
+		if rec == nil || recordOrg(coll, rec) != org {
+			continue
+		}
+		if q != "" && !recordMatchesNeedle(rec, needle) {
 			continue
 		}
 		entries = append(entries, entry{id, rec})
@@ -406,6 +572,95 @@ func listLocked(coll, q string) ([]any, bool) {
 	return out, true
 }
 
+// searchNeedle is a query prepared once for a whole scan: the
+// lowercased form, whether it is ASCII, and which scalar spellings
+// it could possibly match. Preparing it once (instead of folding
+// the query again for every field of every record) and matching
+// numbers/booleans/null without json.Marshal is what keeps global
+// search allocation-light; semantics are exactly recordMatches'
+// original field-content match.
+type searchNeedle struct {
+	raw   string
+	lower string // strings.ToLower(raw); == raw when already lower
+	ascii bool
+	// couldNumber: every byte can appear in a JSON number spelling
+	// ([0-9.eE+-]), so formatting a float to test it is worthwhile.
+	couldNumber bool
+	matchTrue   bool // needle is a substring of "true", folded
+	matchFalse  bool
+	matchNull   bool
+}
+
+func newSearchNeedle(q string) searchNeedle {
+	n := searchNeedle{raw: q, lower: q, ascii: isASCII(q), couldNumber: q != ""}
+	hasUpper := false
+	for i := 0; i < len(q); i++ {
+		c := q[i]
+		if 'A' <= c && c <= 'Z' {
+			hasUpper = true
+		}
+		if !(('0' <= c && c <= '9') || c == '.' || c == 'e' || c == 'E' ||
+			c == '+' || c == '-') {
+			n.couldNumber = false
+		}
+	}
+	if hasUpper || !n.ascii {
+		n.lower = strings.ToLower(q)
+	}
+	n.matchTrue = containsFold("true", q)
+	n.matchFalse = containsFold("false", q)
+	n.matchNull = containsFold("null", q)
+	return n
+}
+
+// contains reports whether s contains the needle, case-insensitively,
+// with exactly containsFold's semantics: ASCII needles fold A-Z only
+// (a Kelvin sign does not match "k"), other needles fold Unicode.
+func (n searchNeedle) contains(s string) bool {
+	if n.raw == "" {
+		return true
+	}
+	if len(n.raw) > len(s) && n.ascii {
+		// An ASCII needle longer than s cannot be a substring of it,
+		// whatever the folding. (Non-ASCII folding can change byte
+		// lengths, so that path keeps the general check below.)
+		return false
+	}
+	if n.ascii {
+		// One candidate scan; a strings.Contains fast path first
+		// would scan every non-matching field twice.
+		return containsASCIIFoldLower(s, n.lower)
+	}
+	// Exact lowercase form first: it avoids allocating a lowercased
+	// copy of s when the needle is already there verbatim.
+	if strings.Contains(s, n.lower) {
+		return true
+	}
+	return strings.Contains(strings.ToLower(s), n.lower)
+}
+
+// containsBytes is contains for a short ASCII byte spelling (a JSON
+// number); the needle is known ASCII there (couldNumber), and the
+// spelling is already lowercase except a possible exponent 'e'.
+func (n searchNeedle) containsBytes(b []byte) bool {
+	if len(n.lower) > len(b) {
+		return false
+	}
+	for i := 0; i+len(n.lower) <= len(b); i++ {
+		match := true
+		for j := 0; j < len(n.lower); j++ {
+			if lowerASCII(b[i+j]) != n.lower[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
 // recordMatches reports whether any field of rec contains q,
 // case-insensitively: map keys, string values, and scalar values
 // (numbers/booleans/null in their JSON spelling), recursing into
@@ -413,30 +668,65 @@ func listLocked(coll, q string) ([]any, bool) {
 // record-and-substring-search, so a query spanning JSON punctuation
 // no longer matches — field content is what search means here.
 func recordMatches(v any, q string) bool {
+	return recordMatchesNeedle(v, newSearchNeedle(q))
+}
+
+func recordMatchesNeedle(v any, n searchNeedle) bool {
 	switch t := v.(type) {
 	case string:
-		return containsFold(t, q)
+		return n.contains(t)
 	case map[string]any:
 		for k, val := range t {
-			if containsFold(k, q) || recordMatches(val, q) {
+			if n.contains(k) || recordMatchesNeedle(val, n) {
 				return true
 			}
 		}
 		return false
 	case []any:
 		for _, val := range t {
-			if recordMatches(val, q) {
+			if recordMatchesNeedle(val, n) {
 				return true
 			}
 		}
 		return false
 	case nil:
-		return containsFold("null", q)
+		return n.matchNull
+	case bool:
+		if t {
+			return n.matchTrue
+		}
+		return n.matchFalse
+	case float64:
+		if !n.couldNumber || math.IsNaN(t) || math.IsInf(t, 0) {
+			return false
+		}
+		var buf [32]byte
+		return n.containsBytes(appendJSONFloat(buf[:0], t))
 	default:
-		// Numbers and booleans: JSON spelling, e.g. 42, 1.5, true.
+		// Other Go types (records are JSON-shaped, so this is only
+		// programmatic callers): JSON spelling, as before.
 		b, err := json.Marshal(t)
-		return err == nil && containsFold(string(b), q)
+		return err == nil && n.contains(string(b))
 	}
+}
+
+// appendJSONFloat appends f in encoding/json's spelling (the form
+// json.Marshal produces and search has always matched against),
+// without allocating. f must be finite.
+func appendJSONFloat(dst []byte, f float64) []byte {
+	abs := math.Abs(f)
+	format := byte('f')
+	if abs != 0 && (abs < 1e-6 || abs >= 1e21) {
+		format = 'e'
+	}
+	dst = strconv.AppendFloat(dst, f, format, -1, 64)
+	if format == 'e' {
+		// encoding/json cleans e-09 up to e-9.
+		if i := len(dst) - 4; i >= 0 && dst[i] == 'e' && dst[i+2] == '0' {
+			dst = append(dst[:i+2], dst[i+3:]...)
+		}
+	}
+	return dst
 }
 
 // containsFold is strings.Contains with case folding. ASCII queries
@@ -447,6 +737,12 @@ func containsFold(s, q string) bool {
 		return true
 	}
 	if isASCII(q) {
+		if len(q) > len(s) {
+			return false
+		}
+		if strings.Contains(s, q) {
+			return true
+		}
 		return containsASCIIFold(s, q)
 	}
 	return strings.Contains(strings.ToLower(s), strings.ToLower(q))
@@ -459,6 +755,46 @@ func isASCII(s string) bool {
 		}
 	}
 	return true
+}
+
+// containsASCIIFoldLower is containsASCIIFold with the needle
+// already lowercased: only first-byte candidates (either case,
+// found with memchr-backed IndexByte) pay for a full comparison.
+func containsASCIIFoldLower(s, lower string) bool {
+	if len(lower) > len(s) {
+		return false
+	}
+	first := lower[0]
+	upper := first
+	if 'a' <= first && first <= 'z' {
+		upper = first - ('a' - 'A')
+	}
+	for i := 0; i+len(lower) <= len(s); {
+		next := -1
+		if j := strings.IndexByte(s[i:], first); j >= 0 {
+			next = i + j
+		}
+		if upper != first {
+			if j := strings.IndexByte(s[i:], upper); j >= 0 && (next < 0 || i+j < next) {
+				next = i + j
+			}
+		}
+		if next < 0 || next+len(lower) > len(s) {
+			return false
+		}
+		match := true
+		for j := 1; j < len(lower); j++ {
+			if lowerASCII(s[next+j]) != lower[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+		i = next + 1
+	}
+	return false
 }
 
 func containsASCIIFold(s, q string) bool {
@@ -487,8 +823,40 @@ func lowerASCII(c byte) byte {
 	return c
 }
 
-// Get one record.
-func Get(coll, id string) (any, bool) {
+// idSelection keeps the smallest limit ids offered to it, in sorted
+// order, reusing its buffer across collections. Global search used
+// to collect and sort every match in every collection, then throw
+// all but limit away; the result is identical (the smallest limit
+// matching ids, sorted) with neither the sort nor the slices.
+type idSelection struct {
+	ids   []string
+	limit int
+}
+
+func (s *idSelection) reset(limit int) {
+	s.ids = s.ids[:0]
+	s.limit = limit
+}
+
+func (s *idSelection) offer(id string) {
+	if s.limit < 1 {
+		return
+	}
+	if len(s.ids) == s.limit && id >= s.ids[len(s.ids)-1] {
+		return // not among the smallest limit
+	}
+	pos := sort.SearchStrings(s.ids, id)
+	s.ids = append(s.ids, "")
+	copy(s.ids[pos+1:], s.ids[pos:])
+	s.ids[pos] = id
+	if len(s.ids) > s.limit {
+		s.ids = s.ids[:s.limit]
+	}
+}
+
+// Get one record of org. Another organization's record is
+// reported missing, exactly like an unknown id.
+func Get(org, coll, id string) (any, bool) {
 	ensureLoaded()
 	mu.RLock()
 	defer mu.RUnlock()
@@ -496,30 +864,43 @@ func Get(coll, id string) (any, bool) {
 	if !ok {
 		return nil, false
 	}
-	rec, ok := recs[id]
-	return rec, ok
+	rec, ok := recs[id].(map[string]any)
+	if !ok || recordOrg(coll, rec) != tenant.Normalize(org) {
+		return nil, false
+	}
+	return rec, true
 }
 
-// Put creates or replaces a record, persisting only that record
-// to the records table (app_state is not rewritten).
-func Put(coll, id string, rec map[string]any) bool {
+// Put creates or replaces a record of org, persisting only that
+// record. The organization is forced to the caller's: a body
+// naming another organization cannot move or plant a record
+// there. It returns false for an unknown collection, and for an
+// id already owned by another organization (never overwritten).
+func Put(org, coll, id string, rec map[string]any) bool {
+	org = tenant.Normalize(org)
 	ensureLoaded()
 	mu.Lock()
 	defer mu.Unlock()
 	recs, ok := entitiesLocked()[coll].(map[string]any)
 	if !ok {
+		return false
+	}
+	if existing, ok := recs[id].(map[string]any); ok && recordOrg(coll, existing) != org {
 		return false
 	}
 	rec["id"] = id
+	rec[tenant.Field] = org
 	recs[id] = rec
 	b, _ := json.Marshal(rec)
 	scheduleLocked(false,
-		map[recordKey][]byte{{coll, id}: b}, nil, false)
+		map[recordKey][]byte{{coll, org, id}: b}, nil, "", false)
 	return true
 }
 
-// Delete removes a record, persisting only that deletion.
-func Delete(coll, id string) bool {
+// Delete removes a record of org, persisting only that deletion.
+// Another organization's record is reported missing.
+func Delete(org, coll, id string) bool {
+	org = tenant.Normalize(org)
 	ensureLoaded()
 	mu.Lock()
 	defer mu.Unlock()
@@ -527,19 +908,21 @@ func Delete(coll, id string) bool {
 	if !ok {
 		return false
 	}
-	if _, ok := recs[id]; !ok {
+	rec, ok := recs[id].(map[string]any)
+	if !ok || recordOrg(coll, rec) != org {
 		return false
 	}
 	delete(recs, id)
 	scheduleLocked(false, nil,
-		map[recordKey]bool{{coll, id}: true}, false)
+		map[recordKey]bool{{coll, org, id}: true}, "", false)
 	return true
 }
 
 // Search matches q across collections, scoped to at most limit
 // records per collection (default 10, max 50). An empty q matches
 // nothing: global search is a lookup, not a dump.
-func Search(q string, limit int) map[string][]any {
+func Search(org, q string, limit int) map[string][]any {
+	org = tenant.Normalize(org)
 	out := map[string][]any{}
 	if strings.TrimSpace(q) == "" {
 		return out
@@ -553,13 +936,28 @@ func Search(q string, limit int) map[string][]any {
 	ensureLoaded()
 	mu.RLock()
 	defer mu.RUnlock()
-	for coll := range entitiesLocked() {
-		if recs, ok := listLocked(coll, q); ok && len(recs) > 0 {
-			if len(recs) > limit {
-				recs = recs[:limit]
-			}
-			out[coll] = recs
+	needle := newSearchNeedle(q)
+	var sel idSelection
+	for coll, raw := range entitiesLocked() {
+		recs, ok := raw.(map[string]any)
+		if !ok {
+			continue
 		}
+		sel.reset(limit)
+		for id, raw := range recs {
+			rec, _ := raw.(map[string]any)
+			if rec != nil && recordOrg(coll, rec) == org && recordMatchesNeedle(rec, needle) {
+				sel.offer(id)
+			}
+		}
+		if len(sel.ids) == 0 {
+			continue
+		}
+		matched := make([]any, len(sel.ids))
+		for i, id := range sel.ids {
+			matched[i] = recs[id]
+		}
+		out[coll] = matched
 	}
 	return out
 }
@@ -567,7 +965,8 @@ func Search(q string, limit int) map[string][]any {
 // Notifications returns database notifications, newest first.
 // unread keeps only those with no readAt; limit caps the result
 // (default 50, max 100).
-func Notifications(unread bool, limit int) []any {
+func Notifications(org string, unread bool, limit int) []any {
+	org = tenant.Normalize(org)
 	if limit < 1 {
 		limit = 50
 	}
@@ -581,7 +980,10 @@ func Notifications(unread bool, limit int) []any {
 	out := make([]any, 0, len(m))
 	for _, v := range m {
 		rec, _ := v.(map[string]any)
-		if unread && rec != nil {
+		if rec == nil || recordOrg("", rec) != org {
+			continue
+		}
+		if unread {
 			if readAt, _ := rec["readAt"].(string); readAt != "" {
 				continue
 			}
@@ -608,23 +1010,26 @@ func Notifications(unread bool, limit int) []any {
 
 // loadRecords reads the whole records mirror at boot.
 func loadRecords(ctx context.Context) (map[recordKey]any, error) {
-	rows, err := pool.Query(ctx, `SELECT collection, id, data FROM records`)
+	rows, err := pool.Query(ctx, `SELECT collection, organization_id, id, data FROM records`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[recordKey]any{}
 	for rows.Next() {
-		var coll, id string
+		var coll, org, id string
 		var raw []byte
-		if err := rows.Scan(&coll, &id, &raw); err != nil {
+		if err := rows.Scan(&coll, &org, &id, &raw); err != nil {
 			return nil, err
 		}
 		var rec any
 		if err := json.Unmarshal(raw, &rec); err != nil {
 			return nil, err
 		}
-		out[recordKey{coll, id}] = rec
+		if m, ok := rec.(map[string]any); ok {
+			m[tenant.Field] = tenant.Normalize(org) // column is authoritative
+		}
+		out[recordKey{coll, tenant.Normalize(org), id}] = rec
 	}
 	return out, rows.Err()
 }
@@ -653,17 +1058,17 @@ func mergeRecords(e Envelope, rows map[recordKey]any) {
 
 // MarkNotificationRead sets readAt. Notifications live only in the
 // app_state document, so no record mirror write is scheduled.
-func MarkNotificationRead(id string) bool {
+func MarkNotificationRead(org, id string) bool {
 	ensureLoaded()
 	mu.Lock()
 	defer mu.Unlock()
 	m, _ := state["databaseNotifications"].(map[string]any)
 	rec, ok := m[id].(map[string]any)
-	if !ok {
+	if !ok || recordOrg("", rec) != tenant.Normalize(org) {
 		return false
 	}
 	rec["readAt"] = "2026-01-15T12:00:00.000Z"
-	scheduleLocked(true, nil, nil, false)
+	scheduleLocked(true, nil, nil, "", false)
 	return true
 }
 

@@ -17,6 +17,10 @@ import {
   type WizardStepDef,
 } from './form';
 import { type InfolistSchemaDef } from './infolist';
+import {
+  type CollectionStats,
+  type ServerFilters,
+} from '../lib/data-api';
 
 export interface RelationManagerDef {
   /** Relationship name, e.g. 'comments' (DEMO-RESOURCE-* §5). */
@@ -89,7 +93,7 @@ export interface ResourceTabDef {
   filter?: (record: DemoRecord, ctx: DemoCtx) => boolean;
   /** Server equivalent of `filter` as exact-match fields, sent as
    *  filter[field]=value on the list request (tab = server filter). */
-  serverFilter?: Record<string, string>;
+  serverFilter?: ServerFilters;
 }
 
 export interface ResourceDef {
@@ -113,6 +117,33 @@ export interface ResourceDef {
   tabs?: ResourceTabDef[];
   /** Header stats widget (DEMO-WIDGET-015..020) from the filtered query. */
   headerStats?: (records: DemoRecord[], ctx: DemoCtx) => StatDef[];
+  /**
+   * Server equivalent of headerStats: aggregates requested from
+   * GET /api/collections/{collection}/stats under the current
+   * search/filters/tab, mapped back to the same StatDefs. `extra`
+   * entries are additional filtered stats calls for stats the
+   * main aggregate cannot express (e.g. sum over one status);
+   * their `filters` merge over the current filters, or a function
+   * receives the current filters and returns the merge (null =
+   * skip, the stat reads as zero). Falls back to headerStats over
+   * the local store when the API is unavailable.
+   */
+  headerStatsQuery?: {
+    agg: string[];
+    groupBy?: string[];
+    extra?: Array<{
+      key: string;
+      agg: string[];
+      groupBy?: string[];
+      filters?:
+        | ServerFilters
+        | ((current: ServerFilters) => ServerFilters | null);
+    }>;
+    fromStats: (
+      stats: CollectionStats,
+      extras: Record<string, CollectionStats | null>,
+    ) => StatDef[];
+  };
   /** Extra list-page header actions besides Create (import/export/custom). */
   listHeaderActions?: DemoActionDef[];
   /** Record (row) actions; engine adds Edit/View/Delete defaults when omitted. */

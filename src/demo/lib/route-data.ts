@@ -6,7 +6,7 @@
  *   notifications only (widgets/counts, no records);
  * - resource list: notifications only here — the list page itself
  *   fetches exactly one server page at the UI page size
- *   (useServerList, include labels in the DTOs);
+ *   (DataTable dataSource, include labels in the DTOs);
  * - resource create: notifications only — relation selects search
  *   the options endpoint on demand (FieldRenderer);
  * - record pages (view/edit/related): the single record with
@@ -26,7 +26,7 @@ import {
   type CollectionName,
   type Store,
 } from 'filament-ui-react/state';
-import { matchAdminResource } from '../panels/admin/resources';
+import { matchAdminResource } from '../panels/admin/resources/meta';
 import { fetchRecord, fetchStats } from './data-api';
 
 const DASHBOARDS = new Set(['/admin', '/admin/', '/admin/shop', '/admin/hr']);
@@ -73,7 +73,7 @@ export function routeDataPlan(pathname: string): RouteDataPlan {
   }
   const match = matchAdminResource(pathname);
   if (match) {
-    const { def } = match.entry;
+    const { meta: def } = match;
     if (match.page === 'list' || match.page === 'create') {
       // The list page fetches its own single page; create fetches
       // select options on demand. Nothing to preload here.

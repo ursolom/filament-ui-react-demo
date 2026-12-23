@@ -2,7 +2,7 @@
 # Vercel build entry point.
 #
 # The backend is Go only (experimental Next.js `route.go` handlers),
-# so `next build` needs a Go 1.24+ toolchain on PATH. Vercel build
+# so `next build` needs a Go 1.26+ toolchain on PATH. Vercel build
 # images do not ship Go, which made Turbopack fail the build with
 # "Go not found on PATH". This script installs the official Go
 # tarball into .go-toolchain/ when `go` is missing (checksum-verified against
@@ -10,7 +10,7 @@
 # already installed, it is a no-op wrapper around `bun run build`.
 set -euo pipefail
 
-GO_VERSION="1.24.5"
+GO_VERSION="1.26.12"
 GO_INSTALL_DIR="${GO_INSTALL_DIR:-$PWD/.go-toolchain}"
 
 if ! command -v go >/dev/null 2>&1; then
