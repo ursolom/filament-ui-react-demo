@@ -7,7 +7,7 @@
  * routes while their chunk loads.
  */
 
-import { type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import {
   AppShell,
   type Navigate,
@@ -15,7 +15,9 @@ import {
   tenantIdForPath,
 } from 'filament-ui-react/layout';
 import { LazyRoute, lazyNamed } from '../../components/lazy-route';
+import { sessionUser } from 'filament-ui-react/state';
 import { NotFoundPage } from '../../components/NotFoundPage';
+import { isTeamVisible, sessionOrganizationId } from '../../lib/tenant-scope';
 import { type DemoCtx } from '../../types';
 import { chromeData } from '../shared/shell-chrome';
 
@@ -73,6 +75,37 @@ export function AppPanel({
   navigate: Navigate;
   notice: ReactNode;
 }) {
+  // Tenancy guard: the tenant in the URL must be a team the
+  // signed-in user belongs to (user.teamIds, or their own
+  // organization team for the seeded accounts). Any other id —
+  // another tenant's team, a made-up one — is a 404, never a
+  // settings page under someone else's tenant, and the session
+  // tenant follows valid navigation (tenant switcher) so the
+  // chrome/profile redirects agree with the URL.
+  const user = sessionUser(ctx.state);
+  const orgId = sessionOrganizationId(ctx);
+  const memberTeamIds = new Set<string>(
+    Array.isArray(user?.teamIds) ? (user.teamIds as string[]) : [],
+  );
+  if (orgId) memberTeamIds.add(orgId);
+  const pathTenantId =
+    pathname === '/app/profile' ? null : tenantIdForPath(pathname);
+  const pathTeam =
+    pathTenantId === null
+      ? undefined
+      : ctx.all('teams').find((team) => team.id === pathTenantId);
+  const pathTenantValid =
+    pathTeam !== undefined && isTeamVisible(ctx, pathTeam, memberTeamIds);
+  const sessionTenantId = ctx.state.session.tenantId;
+  useEffect(() => {
+    if (pathTenantValid && pathTenantId && sessionTenantId !== pathTenantId) {
+      ctx.store.setSession({ panel: 'app', tenantId: pathTenantId });
+    }
+    // ctx identity changes every render; the values above are
+    // the real dependencies.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathTenantValid, pathTenantId, sessionTenantId]);
+
   const authRoute = (route: ReactNode) => (
     <LazyRoute resetKey={pathname}>{route}</LazyRoute>
   );
@@ -100,10 +133,21 @@ export function AppPanel({
   if (pathname === '/app/new') {
     return authRoute(<RegisterTeamPage ctx={ctx} navigate={navigate} />);
   }
-  const tenantId = tenantIdForPath(pathname) ?? ctx.state.session.tenantId ?? 'team';
+  const ownTenantId =
+    (sessionTenantId && memberTeamIds.has(sessionTenantId)
+      ? sessionTenantId
+      : undefined) ??
+    ctx
+      .all('teams')
+      .find((team) => isTeamVisible(ctx, team, memberTeamIds))?.id;
+  const tenantId = pathTenantValid
+    ? pathTenantId!
+    : (ownTenantId ?? 'team');
   const panel = buildAppPanelLayout(tenantId);
-  const isSettings = pathname === `/app/${tenantId}/settings`;
+  const isSettings =
+    pathTenantValid && pathname === `/app/${tenantId}/settings`;
   const isProfile = pathname === '/app/profile';
+  const tenantRejected = pathTenantId !== null && !pathTenantValid;
   return (
     <AppShell
       key="app"
@@ -121,8 +165,16 @@ export function AppPanel({
         ) : (
           <NotFoundPage
             navigate={navigate}
-            backHref={`/app/${tenantId}/settings`}
-            backLabel="Back to Settings"
+            backHref={
+              tenantRejected && !ownTenantId
+                ? '/app/new'
+                : `/app/${tenantId}/settings`
+            }
+            backLabel={
+              tenantRejected && !ownTenantId
+                ? 'Create a team'
+                : 'Back to Settings'
+            }
           />
         )}
       </LazyRoute>

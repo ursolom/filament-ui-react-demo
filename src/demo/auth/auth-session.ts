@@ -67,7 +67,28 @@ export function ensureDemoUser(ctx: DemoCtx, authUser: AuthUser) {
         u.id === authUser.id ||
         String(u.email).toLowerCase() === authUser.email.toLowerCase(),
     );
-  if (existing) return existing;
+  if (existing) {
+    // Keep the local mirror honest: a profile edit (or a server
+    // rename) must not leave the chrome showing the stale
+    // name/email the seed/localStorage copy still holds.
+    const patch: Record<string, unknown> = {};
+    if (existing.name !== authUser.name) patch.name = authUser.name;
+    if (existing.email !== authUser.email) patch.email = authUser.email;
+    // Mirror the organization so tenant-scoped local rendering
+    // (dashboards, search fallback, switcher) knows whose data
+    // this is without another server round-trip.
+    if (
+      authUser.organizationId &&
+      existing.organizationId !== authUser.organizationId
+    ) {
+      patch.organizationId = authUser.organizationId;
+    }
+    if (Object.keys(patch).length) {
+      ctx.store.update('users', existing.id, patch);
+      return { ...existing, ...patch };
+    }
+    return existing;
+  }
   return ctx.store.create('users', {
     id: authUser.id,
     name: authUser.name,
@@ -76,6 +97,44 @@ export function ensureDemoUser(ctx: DemoCtx, authUser: AuthUser) {
     password: null,
     rememberToken: null,
     teamIds: [],
-  });
+    // organizationId is a demo-side mirror field, not part of
+    // the package User type.
+    organizationId: authUser.organizationId ?? null,
+  } as never);
 }
 
+
+/**
+ * PATCH /api/auth/profile — the real edit-profile write. The
+ * server updates the session's account (name/email, and the
+ * password when a new one is supplied with the current password
+ * as proof). Throws an Error with a client-safe message on any
+ * failure so the page can surface it instead of toasting success.
+ */
+export async function updateProfile(values: {
+  name: string;
+  email: string;
+  currentPassword: string;
+  password: string;
+  passwordConfirmation: string;
+}): Promise<AuthUser> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/api/auth/profile`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(values),
+    });
+  } catch {
+    throw new Error('Unable to reach the profile service. Please try again.');
+  }
+  const data = (await response.json().catch(() => null)) as {
+    user?: AuthUser;
+    error?: string;
+  } | null;
+  if (!response.ok || !data?.user) {
+    throw new Error(data?.error ?? 'Unable to save your profile. Please try again.');
+  }
+  return data.user;
+}

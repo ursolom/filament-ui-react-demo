@@ -390,7 +390,17 @@ func SearchScoped(org, q string, limit int, collections []string) ([]SearchHit, 
 	ensureLoaded()
 	mu.RLock()
 	defer mu.RUnlock()
-	targets := collections
+	// Dedupe (order-preserving): repeating a collection in
+	// ?collections= must not rescan it or re-emit its hits as
+	// duplicates in the palette.
+	seen := make(map[string]bool, len(collections))
+	targets := make([]string, 0, len(collections))
+	for _, coll := range collections {
+		if !seen[coll] {
+			seen[coll] = true
+			targets = append(targets, coll)
+		}
+	}
 	if len(targets) == 0 {
 		for coll := range entitiesLocked() {
 			targets = append(targets, coll)
@@ -407,7 +417,7 @@ func SearchScoped(org, q string, limit int, collections []string) ([]SearchHit, 
 	if len(q) > maxSearchLen {
 		return nil, fmt.Errorf("%w: search exceeds %d characters", ErrInvalidQuery, maxSearchLen)
 	}
-	if len(targets) > maxSearchCollections {
+	if len(collections) > maxSearchCollections {
 		return nil, fmt.Errorf("%w: at most %d collections", ErrInvalidQuery, maxSearchCollections)
 	}
 	countQuery()

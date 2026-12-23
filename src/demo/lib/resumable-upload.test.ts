@@ -9,7 +9,12 @@ import {
   UPLOAD_MAX_CHUNK_BYTES,
   UPLOAD_MIN_CHUNK_BYTES,
   demoResumableUpload,
+  resolveStoredFileUrl,
+  uploadedFileDownloadUrl,
+  uploadedFilePreviewUrl,
 } from './resumable-upload';
+
+const UPLOAD_ID = '0123456789abcdef0123456789abcdef';
 
 describe('demo resumable upload endpoint', () => {
   test('chunk size is within the backend bounds', () => {
@@ -32,21 +37,60 @@ describe('demo resumable upload endpoint', () => {
     assert.equal(endpoint.deleteUrl, undefined);
   });
 
-  test('complete snapshot maps to the persisted storage key', () => {
+  test('complete snapshot maps to the persisted key + preview url', () => {
     const mapped = demoResumableUpload().mapCompleteResponse!({
-      uploadId: 'abc123',
-      key: 'uploads/abc123/photo.jpg',
+      uploadId: UPLOAD_ID,
+      key: `uploads/${UPLOAD_ID}/photo.jpg`,
       filename: 'photo.jpg',
       size: 12345,
       mimeType: 'image/jpeg',
       status: 'completed',
+      previewUrl: `/api/uploads/${UPLOAD_ID}/preview`,
+      downloadUrl: `/api/uploads/${UPLOAD_ID}/download`,
     });
     assert.deepEqual(mapped, {
-      id: 'abc123',
-      path: 'uploads/abc123/photo.jpg',
+      id: UPLOAD_ID,
+      path: `uploads/${UPLOAD_ID}/photo.jpg`,
+      url: `/api/uploads/${UPLOAD_ID}/preview`,
       name: 'photo.jpg',
       size: 12345,
       type: 'image/jpeg',
     });
+    // Without previewUrl in the snapshot the key still derives it.
+    const derived = demoResumableUpload().mapCompleteResponse!({
+      uploadId: UPLOAD_ID,
+      key: `uploads/${UPLOAD_ID}/clip.mp4`,
+      filename: 'clip.mp4',
+      mimeType: 'video/mp4',
+    });
+    assert.equal((derived as { url?: string }).url, `/api/uploads/${UPLOAD_ID}/preview`);
+  });
+
+  test('stored keys resolve to preview/download, junk does not', () => {
+    const key = `uploads/${UPLOAD_ID}/clip.mp4`;
+    assert.equal(uploadedFilePreviewUrl(key), `/api/uploads/${UPLOAD_ID}/preview`);
+    assert.equal(
+      uploadedFileDownloadUrl(key),
+      `/api/uploads/${UPLOAD_ID}/download`,
+    );
+    assert.equal(resolveStoredFileUrl(key), `/api/uploads/${UPLOAD_ID}/preview`);
+    assert.equal(
+      resolveStoredFileUrl('https://picsum.photos/seed/x/80/80'),
+      'https://picsum.photos/seed/x/80/80',
+    );
+    for (const junk of [
+      '',
+      null,
+      undefined,
+      42,
+      '/images/placeholder.jpg',
+      'uploads/../../etc/passwd',
+      'uploads/abc123/photo.jpg',
+      `uploads/${UPLOAD_ID}/a/b.jpg`,
+      `uploads/${UPLOAD_ID.toUpperCase()}/photo.jpg`,
+    ]) {
+      assert.equal(uploadedFilePreviewUrl(junk), undefined, String(junk));
+      assert.equal(resolveStoredFileUrl(junk), undefined, String(junk));
+    }
   });
 });

@@ -263,13 +263,13 @@ func TestMergeRecords(t *testing.T) {
 
 func TestNotificationsUnreadAndLimit(t *testing.T) {
 	Reset(DefaultOrganizationID)
-	if got := Notifications(DefaultOrganizationID, false, 0); len(got) != 12 {
+	if got := Notifications(DefaultOrganizationID, "user_1", false, 0); len(got) != 12 {
 		t.Fatalf("all notifications=%d", len(got))
 	}
-	if got := Notifications(DefaultOrganizationID, true, 0); len(got) != 4 {
+	if got := Notifications(DefaultOrganizationID, "user_1", true, 0); len(got) != 4 {
 		t.Fatalf("unread notifications=%d, want 4", len(got))
 	}
-	if got := Notifications(DefaultOrganizationID, false, 3); len(got) != 3 {
+	if got := Notifications(DefaultOrganizationID, "user_1", false, 3); len(got) != 3 {
 		t.Fatalf("limited notifications=%d", len(got))
 	}
 }

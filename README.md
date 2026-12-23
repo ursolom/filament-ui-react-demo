@@ -66,14 +66,16 @@ Adding an endpoint adds a `Dispatch` case, never another function.
 | `GET /api/stats` | Record count per collection |
 | `GET /api/stats/{name}?groupBy=field[&sum=field]` | Group counts (and sums) |
 | `GET /api/search?q=&limit=` | Global search, ≤ `limit` (default 10, max 50) per collection |
-| `GET /api/notifications?unread=1&limit=` | Newest first; `POST /api/notifications/{id}/read` marks read |
+| `GET /api/notifications?unread=1&limit=` | Caller's own, newest first; `POST …/{id}/read`, `POST …/read-all`, `DELETE …/{id}`, `DELETE /api/notifications` |
 | `POST /api/uploads` | Open a resumable upload session → 201 (below) |
 | `PUT`/`POST /api/uploads/{id}/chunks/{index}` | Send one chunk (raw body; `?index=&offset=` form too) |
 | `GET /api/uploads/{id}` | Upload status: received bytes, received/missing chunks |
 | `POST /api/uploads/{id}/complete` | Assemble + verify size/SHA-256 → storage key |
 | `DELETE /api/uploads/{id}` | Abort an unfinished upload |
+| `GET`/`HEAD /api/uploads/{id}/preview` | Serve completed file inline (media/PDF/text; attachment otherwise), range-capable |
+| `GET`/`HEAD /api/uploads/{id}/download` | Serve completed file as attachment, range-capable |
 | `POST /api/state/reset` | Reseed → `{ok:true}` |
-| `POST /api/auth/login` · `register` · `logout`, `GET /api/auth/session` | Auth (unchanged) |
+| `POST /api/auth/login` · `register` · `logout`, `GET /api/auth/session`, `PATCH /api/auth/profile` | Auth; profile updates name/email/password (credential changes need the current password) |
 
 Listing parameters: `page` (1-based), `perPage` (default 25, max
 100), `search` (case-insensitive substring; `q` also accepted),
@@ -161,7 +163,19 @@ receipt) upload through these endpoints via
 `src/demo/lib/resumable-upload.ts` — 256 KiB chunks (within the
 64 KiB–8 MiB bounds, small enough that pause/resume/cancel/retry
 are observable), whole-file SHA-256, session cookie auth; the
-completed storage `key` is what the form persists on the record.
+completed storage `key` is what the form persists on the record,
+and the completed snapshot carries `previewUrl`/`downloadUrl`:
+`GET /api/uploads/{id}/preview` serves the file inline (media,
+PDF and text types; anything else downloads) and `…/download`
+always as an attachment, both auth+tenant scoped like every
+upload route (another organization's id, or a traversal-shaped
+one, is the same 404 as a missing file; an unfinished session is
+409). Serving is range-capable (`206`/`416`, MP4 seeking) with
+the declared allowlisted `Content-Type`, `nosniff`, a sandboxed
+CSP, `Cache-Control: private` and the verified SHA-256 as ETag
+for conditional revalidation. Re-edit forms, table and infolist
+images resolve a persisted key back to the preview route, so a
+saved upload previews exactly like a just-uploaded one.
 
 Sessions belong to the caller's organization and are stored on
 local disk (`UPLOAD_DIR`, default under the OS temp dir) with their

@@ -143,10 +143,16 @@ func CORS(w http.ResponseWriter, r *http.Request) (handled bool) {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", origin)
 		h.Set("Access-Control-Allow-Credentials", "true")
+		// File serving (preview/download) is read cross-origin in
+		// the split deployment: range/download metadata must be
+		// visible to fetch/XHR, not just the body.
+		h.Set("Access-Control-Expose-Headers",
+			"Accept-Ranges, Content-Disposition, Content-Length, Content-Range, ETag")
 		h.Add("Vary", "Origin")
 		if r.Method == http.MethodOptions {
-			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			h.Set("Access-Control-Allow-Headers", "Content-Type")
+			h.Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
+			h.Set("Access-Control-Allow-Headers",
+				"Content-Type, Range, If-Range, If-None-Match, If-Modified-Since")
 			h.Set("Access-Control-Max-Age", "86400")
 			h.Add("Vary", "Access-Control-Request-Method")
 			h.Add("Vary", "Access-Control-Request-Headers")

@@ -58,10 +58,19 @@ export function LoginRoute({
               remember: values.remember,
             });
             const user = ensureDemoUser(ctx, authUser);
+            const teamIds = (user.teamIds as string[] | undefined) ?? [];
             ctx.store.setSession({
               userId: user.id,
               panel,
-              tenantId: authUser.organizationId ?? ctx.state.session.tenantId,
+              // Admin panel: tenantId carries the organization
+              // (data scoping). App panel: it carries the team
+              // being viewed — storing the organization there
+              // pointed the switcher/profile at a non-team id
+              // (org_*) for registered accounts.
+              tenantId:
+                panel === 'admin'
+                  ? (authUser.organizationId ?? ctx.state.session.tenantId)
+                  : (teamIds[0] ?? null),
             });
             const destination = returnTo ?? nextFromUrl();
             if (destination) {
@@ -69,7 +78,6 @@ export function LoginRoute({
             } else if (panel === 'admin') {
               navigate('/admin');
             } else {
-              const teamIds = (user.teamIds as string[] | undefined) ?? [];
               navigate(teamIds.length ? `/app/${teamIds[0]}/settings` : '/app/new');
             }
           } catch (err) {

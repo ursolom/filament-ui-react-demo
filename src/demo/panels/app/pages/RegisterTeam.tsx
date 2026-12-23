@@ -7,6 +7,7 @@ import { Section } from 'filament-ui-react/components/schemas';
 import { type Navigate } from 'filament-ui-react/layout';
 import { sessionUser } from 'filament-ui-react/state';
 import { AuthShell } from '../../../auth/AuthShell';
+import { sessionOrganizationId } from '../../../lib/tenant-scope';
 import { type DemoCtx } from '../../../types';
 
 export function RegisterTeamPage({
@@ -34,7 +35,11 @@ export function RegisterTeamPage({
               return;
             }
             setSubmitting(true);
-            const team = ctx.store.create('teams', { name: name.trim() });
+            const team = ctx.store.create('teams', {
+              name: name.trim(),
+              // Demo-side tenant stamp, not a package Team field.
+              organizationId: sessionOrganizationId(ctx) ?? null,
+            } as never);
             const user = sessionUser(ctx.state);
             if (user) {
               ctx.store.update('users', user.id, {

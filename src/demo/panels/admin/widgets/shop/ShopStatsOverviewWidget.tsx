@@ -35,9 +35,13 @@ export function ShopStatsOverviewWidget({
         stats={[
           {
             label: 'Repeat Customer Rate',
+            // Denominator is all customers, matching the
+            // "X of N customers" description (it previously
+            // divided by ordering customers only, so the rate
+            // and the description disagreed).
             value: pct(
-              ordersByCustomer.size
-                ? (repeatCustomers / ordersByCustomer.size) * 100
+              customers.length
+                ? (repeatCustomers / customers.length) * 100
                 : 0,
             ),
             description: `${repeatCustomers} of ${customers.length} customers`,

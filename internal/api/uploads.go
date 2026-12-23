@@ -10,6 +10,8 @@ package api
 //	GET    /api/uploads/{id}                         status / resume point
 //	POST   /api/uploads/{id}/complete                assemble + verify
 //	DELETE /api/uploads/{id}                         abort
+//	GET|HEAD /api/uploads/{id}/preview               inline serving
+//	GET|HEAD /api/uploads/{id}/download              attachment serving
 //
 // Like every data endpoint these require the session cookie
 // (Dispatch), and sessions are scoped to the caller's
@@ -20,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -355,4 +358,99 @@ func uploadAbort(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	httpx.JSON(w, 200, map[string]bool{"ok": true})
+}
+
+// inlineMIME reports whether a completed file may render inline
+// on the preview route. Only inert media/document types qualify;
+// everything else (zip, office documents, octet-stream, …) is an
+// attachment even when "previewed", so a stored file can never
+// become a script-bearing document on this origin. Scriptable
+// types (html/svg/js) were already refused at upload Init.
+func inlineMIME(mimeType string) bool {
+	switch {
+	case strings.HasPrefix(mimeType, "image/"),
+		strings.HasPrefix(mimeType, "video/"),
+		strings.HasPrefix(mimeType, "audio/"):
+		return true
+	}
+	switch mimeType {
+	case "application/pdf", "text/plain", "text/csv", "application/json":
+		return true
+	}
+	return false
+}
+
+// contentDisposition builds a safe Content-Disposition value.
+// mime.FormatMediaType quotes/encodes the filename (quotes,
+// backslashes and non-ASCII names cannot break out of the header
+// or inject a second one); control characters were rejected at
+// Init. An unencodable name falls back to a plain "file".
+func contentDisposition(disposition, filename string) string {
+	if value := mime.FormatMediaType(disposition, map[string]string{
+		"filename": filename,
+	}); value != "" {
+		return value
+	}
+	return disposition + `; filename="file"`
+}
+
+// uploadServe streams a completed upload: inline for preview
+// (media/pdf/text; attachment for anything else), attachment for
+// download. Auth is Dispatch's session check and the manager
+// scopes to the caller's organization, so another tenant's id —
+// or a traversal-shaped one — is the same 404 as a missing file,
+// and an unfinished session is a 409.
+//
+// Range support (MP4/WebM seeking, resumable downloads) and the
+// conditional-request handling come from http.ServeContent over
+// the seekable file: single/suffix/open ranges answer 206 with
+// Content-Range, unsatisfiable ones 416, If-None-Match against
+// the verified SHA-256 ETag and If-Modified-Since answer 304.
+// The declared, allowlisted MIME type is served verbatim with
+// nosniff; Cache-Control is private (the bytes are tenant-scoped,
+// shared caches must never store them) with revalidation, which
+// the ETag makes cheap.
+func uploadServe(w http.ResponseWriter, r *http.Request, id string, download bool) {
+	if len(r.URL.Query()) > 0 {
+		httpx.JSON(w, 400, map[string]string{"error": "unknown query parameter"})
+		return
+	}
+	manager, ok := uploadManagerOr500(w)
+	if !ok {
+		return
+	}
+	file, err := manager.Open(organizationID(r), id)
+	if err != nil {
+		writeUploadError(w, err)
+		return
+	}
+	defer file.Content.Close()
+
+	disposition := "attachment"
+	if !download && inlineMIME(file.MIMEType) {
+		disposition = "inline"
+	}
+	h := w.Header()
+	h.Set("Content-Type", file.MIMEType)
+	h.Set("Content-Disposition", contentDisposition(disposition, file.Filename))
+	h.Set("X-Content-Type-Options", "nosniff")
+	// Sandbox a direct navigation so stored bytes can never run
+	// as a document on this origin — except PDF, whose built-in
+	// viewer Chrome refuses to start under a sandbox directive;
+	// default-src 'none' still applies there.
+	if file.MIMEType == "application/pdf" {
+		h.Set("Content-Security-Policy", "default-src 'none'")
+	} else {
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	}
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "private, max-age=0, must-revalidate")
+	if file.Checksum != "" {
+		h.Set("ETag", `"`+file.Checksum+`"`)
+	}
+	// ServeContent sets Content-Length, Accept-Ranges, Last-Modified
+	// and answers Range/If-Range/If-None-Match/If-Modified-Since.
+	// The name argument only feeds its extension-based type guess,
+	// which the explicit Content-Type above pre-empts.
+	http.ServeContent(w, r, file.Filename, file.ModTime, file.Content)
 }
