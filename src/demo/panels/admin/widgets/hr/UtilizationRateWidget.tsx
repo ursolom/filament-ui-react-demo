@@ -3,7 +3,7 @@
 import { LineChartWidget } from 'filament-ui-react/components/widgets';
 import { monthLabels } from '../../../../lib/metrics';
 
-export function UtilizationRateWidget({ hoursByMonth }: { hoursByMonth: number[] }) {
+export function UtilizationRateWidget({ utilizationByMonth }: { utilizationByMonth: number[] }) {
   return (
     <LineChartWidget
       heading="Utilization Rate"
@@ -12,7 +12,7 @@ export function UtilizationRateWidget({ hoursByMonth }: { hoursByMonth: number[]
         datasets: [
           {
             label: 'Utilization %',
-            data: hoursByMonth.map((h) => Math.round(h)),
+            data: utilizationByMonth,
             color: 'info',
             fill: true,
           },

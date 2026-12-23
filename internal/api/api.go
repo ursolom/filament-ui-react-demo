@@ -151,10 +151,23 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 	case match(seg, "search"):
 		only(w, r, http.MethodGet, search)
 	case match(seg, "notifications"):
-		only(w, r, http.MethodGet, notifications)
+		switch r.Method {
+		case http.MethodGet:
+			notifications(w, r)
+		case http.MethodDelete:
+			notificationsClear(w, r)
+		default:
+			methodNotAllowed(w)
+		}
+	case match(seg, "notifications", "read-all"):
+		only(w, r, http.MethodPost, notificationsReadAll)
 	case len(seg) == 3 && seg[0] == "notifications" && seg[2] == "read":
 		only(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 			notificationRead(w, r, seg[1])
+		})
+	case len(seg) == 2 && seg[0] == "notifications":
+		only(w, r, http.MethodDelete, func(w http.ResponseWriter, r *http.Request) {
+			notificationDelete(w, r, seg[1])
 		})
 	case match(seg, "uploads"), match(seg, "uploads", "init"):
 		only(w, r, http.MethodPost, uploadInit)
@@ -184,6 +197,16 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 		only(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 			uploadComplete(w, r, seg[1])
 		})
+	case len(seg) == 3 && seg[0] == "uploads" &&
+		(seg[2] == "preview" || seg[2] == "download"):
+		// Serving a completed file: GET for browsers/media
+		// elements, HEAD for metadata probes. Range/conditional
+		// handling is http.ServeContent's (see uploadServe).
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			uploadServe(w, r, seg[1], seg[2] == "download")
+		} else {
+			methodNotAllowed(w)
+		}
 	case match(seg, "auth", "login"):
 		only(w, r, http.MethodPost, authLogin)
 	case match(seg, "auth", "register"):
@@ -192,6 +215,10 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 		only(w, r, http.MethodPost, authLogout)
 	case match(seg, "auth", "session"):
 		only(w, r, http.MethodGet, authSession)
+	case match(seg, "auth", "profile"):
+		// Not public: Dispatch already required a valid session
+		// above (isPublic lists only the four auth endpoints).
+		only(w, r, http.MethodPatch, authProfile)
 	default:
 		httpx.JSON(w, 404, map[string]string{"error": "not found"})
 	}
@@ -272,6 +299,8 @@ func stateGone(w http.ResponseWriter) {
 			"GET /api/uploads/{id}",
 			"POST /api/uploads/{id}/complete",
 			"DELETE /api/uploads/{id}",
+			"GET /api/uploads/{id}/preview",
+			"GET /api/uploads/{id}/download",
 		},
 	})
 }
@@ -771,11 +800,35 @@ func notifications(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	httpx.JSON(w, 200, map[string]any{"data": store.Notifications(organizationID(r), unread, limit)})
+	// Personal items: scoped to the caller, not just the tenant.
+	httpx.JSON(w, 200, map[string]any{
+		"data": store.Notifications(organizationID(r), userID(r), unread, limit)})
 }
 
 func notificationRead(w http.ResponseWriter, r *http.Request, id string) {
-	if !store.MarkNotificationRead(organizationID(r), id) {
+	if !store.MarkNotificationRead(organizationID(r), userID(r), id) {
+		httpx.JSON(w, 404, map[string]string{"error": "not found"})
+		return
+	}
+	httpx.JSON(w, 200, map[string]bool{"ok": true})
+}
+
+// notificationsReadAll marks every unread item of the caller read.
+func notificationsReadAll(w http.ResponseWriter, r *http.Request) {
+	changed := store.MarkAllNotificationsRead(organizationID(r), userID(r))
+	httpx.JSON(w, 200, map[string]any{"ok": true, "updated": changed})
+}
+
+// notificationsClear deletes every bell item of the caller.
+func notificationsClear(w http.ResponseWriter, r *http.Request) {
+	removed := store.DeleteAllNotifications(organizationID(r), userID(r))
+	httpx.JSON(w, 200, map[string]any{"ok": true, "deleted": removed})
+}
+
+// notificationDelete dismisses one of the caller's notifications
+// server-side, so it does not resurrect on the next reload.
+func notificationDelete(w http.ResponseWriter, r *http.Request, id string) {
+	if !store.DeleteNotification(organizationID(r), userID(r), id) {
 		httpx.JSON(w, 404, map[string]string{"error": "not found"})
 		return
 	}

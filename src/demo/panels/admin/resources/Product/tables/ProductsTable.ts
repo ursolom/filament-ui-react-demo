@@ -1,6 +1,7 @@
 /** Product table columns/filters, reused by the products relation manager. */
 
 import { medium } from '../../shared/shop';
+import { resolveStoredFileUrl } from '../../../../../lib/resumable-upload';
 import {
   type DemoCtx,
   type DemoRecord,
@@ -17,19 +18,18 @@ export function productColumns(ctx: DemoCtx): ColumnDef<DemoRecord>[] {
       kind: 'image',
       label: 'Image',
       // Collection `product-images`, thumb conversion; alt "Edit {name}".
-      // Seeded images are deterministic picsum URLs; legacy local
-      // placeholder paths (pre-migration storage) and missing images
-      // fall back to the same seeded URL. The image cell itself
-      // renders a fallback tile if the URL fails to load.
+      // Seeded images are deterministic picsum URLs; an uploaded
+      // image is a storage key resolving to the auth-scoped
+      // preview route. Legacy placeholder paths and missing
+      // images fall back to the seeded URL.
       getState: (record) => {
         const first = Array.isArray(record.images)
           ? record.images[0]
           : undefined;
-        return typeof first === 'string' &&
-          first !== '' &&
-          !first.startsWith('/images/')
-          ? first
-          : `https://picsum.photos/seed/${record.id}/80/80`;
+        return (
+          resolveStoredFileUrl(first) ??
+          `https://picsum.photos/seed/${record.id}/80/80`
+        );
       },
     },
     {

@@ -20,7 +20,13 @@ import {
   sessionUser,
 } from 'filament-ui-react/state';
 import { type DemoCtx } from '../../types';
-import { fetchSearch } from '../../lib/data-api';
+import { API_BASE, fetchSearch } from '../../lib/data-api';
+import {
+  isTeamVisible,
+  recordInTenant,
+  sessionOrganizationId,
+  tenantRecords,
+} from '../../lib/tenant-scope';
 import { RESOURCE_META, metaRecordTitle } from '../admin/resources/meta';
 
 /**
@@ -31,7 +37,7 @@ import { RESOURCE_META, metaRecordTitle } from '../admin/resources/meta';
 export function searchGroups(ctx: DemoCtx): GlobalSearchGroupDef[] {
   return RESOURCE_META.filter((def) => def.globalSearch).map((def) => ({
     label: def.label,
-    results: ctx.all(def.collection).map((record) => {
+    results: tenantRecords(ctx, def.collection).map((record) => {
       const detail = def.globalSearch!.detail?.(record, ctx);
       return {
         id: `${def.slug}-${record.id}`,
@@ -101,7 +107,14 @@ export async function onSearch(
       results: hits
         .filter((hit) => hit.collection === def.collection)
         .map((hit) => {
-          const local = ctx.get(def.collection, hit.id);
+          const found = ctx.get(def.collection, hit.id);
+          // Server hits are tenant-scoped; the local detail
+          // lookup must be too (a same-id record merged from
+          // another tenant must not leak its detail line).
+          const local =
+            found && recordInTenant(ctx, found, def.collection)
+              ? found
+              : null;
           const detail = local
             ? def.globalSearch!.detail?.(local, ctx)
             : undefined;
@@ -168,8 +181,26 @@ export function chromeData(
   navigate: Navigate,
 ): ShellChromeData {
   const user = sessionUser(ctx.state);
-  const teams = ctx.all('teams');
-  const currentTenantId = ctx.state.session.tenantId ?? teams[0]?.id;
+  // Tenant switcher lists only teams the user belongs to — the
+  // local store holds every seeded team, and listing them all
+  // offered the demo user a Globex switch (and vice versa).
+  // Membership is user.teamIds; the session tenant and the
+  // user's own organization team are the fallbacks for accounts
+  // whose local record predates teamIds.
+  const orgId = sessionOrganizationId(ctx);
+  const memberTeamIds = new Set<string>(
+    Array.isArray(user?.teamIds) ? (user.teamIds as string[]) : [],
+  );
+  if (memberTeamIds.size === 0 && ctx.state.session.tenantId) {
+    memberTeamIds.add(ctx.state.session.tenantId);
+  }
+  if (orgId) memberTeamIds.add(orgId);
+  const teams = ctx
+    .all('teams')
+    .filter((team) => isTeamVisible(ctx, team, memberTeamIds));
+  const currentTenantId =
+    teams.find((team) => team.id === ctx.state.session.tenantId)?.id ??
+    teams[0]?.id;
   const dbNotifications: DatabaseNotificationRecord[] = user
     ? notificationsForUser(ctx.state, user.id).map((n) => ({
         id: n.id,
@@ -225,13 +256,38 @@ export function chromeData(
       : undefined,
     notifications: dbNotifications,
     notificationHandlers: {
-      markAsRead: (id) => ctx.store.markNotificationRead(id),
+      // Local store first (instant UI), then the same mutation
+      // on the server — otherwise the next loadNotifications
+      // resurrects read/deleted items from the app_state
+      // document. Failures are silent: offline, the local copy
+      // is the fallback and the server copy wins on reconnect.
+      markAsRead: (id) => {
+        ctx.store.markNotificationRead(id);
+        void fetch(
+          `${API_BASE}/api/notifications/${encodeURIComponent(id)}/read`,
+          { method: 'POST', credentials: 'include' },
+        ).catch(() => undefined);
+      },
       markAllAsRead: () => {
         if (user) ctx.store.markAllNotificationsRead(user.id);
+        void fetch(`${API_BASE}/api/notifications/read-all`, {
+          method: 'POST',
+          credentials: 'include',
+        }).catch(() => undefined);
       },
-      remove: (id) => ctx.store.deleteNotification(id),
+      remove: (id) => {
+        ctx.store.deleteNotification(id);
+        void fetch(
+          `${API_BASE}/api/notifications/${encodeURIComponent(id)}`,
+          { method: 'DELETE', credentials: 'include' },
+        ).catch(() => undefined);
+      },
       clearAll: () => {
         for (const n of dbNotifications) ctx.store.deleteNotification(n.id);
+        void fetch(`${API_BASE}/api/notifications`, {
+          method: 'DELETE',
+          credentials: 'include',
+        }).catch(() => undefined);
       },
     },
     onLogout: () => {

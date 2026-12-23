@@ -19,6 +19,7 @@ import { ORDER_STATUS } from 'filament-ui-react/state';
 import { flaggedOrders } from 'filament-ui-react/state';
 import { useSimulatedLoading } from '../../../lib/latency';
 import { num } from '../../../lib/metrics';
+import { recordInTenant, tenantRecords } from '../../../lib/tenant-scope';
 import {
   type DemoCtx,
   type DemoRecord,
@@ -53,10 +54,12 @@ export function ShopDashboard({ ctx }: { ctx: DemoCtx }) {
   });
 
   const data = useMemo(() => {
-    const ordersAll = ctx.all('orders');
-    const customers = ctx.all('customers');
-    const products = ctx.all('products');
-    const items = ctx.all('orderItems');
+    // Tenant-scoped: the local store mixes seeded tenants, and
+    // dashboard numbers must be the session organization's only.
+    const ordersAll = tenantRecords(ctx, 'orders');
+    const customers = tenantRecords(ctx, 'customers');
+    const products = tenantRecords(ctx, 'products');
+    const items = tenantRecords(ctx, 'orderItems');
     const inRange = (record: DemoRecord) => {
       const date = String(record.createdAt ?? '').slice(0, 10);
       if (filters.startDate && date < filters.startDate) return false;
@@ -64,8 +67,16 @@ export function ShopDashboard({ ctx }: { ctx: DemoCtx }) {
       return true;
     };
     let orders = ordersAll.filter(inRange);
+    // Prior-year comparison series: same status filter, but not
+    // the date range (it is bucketed 12 months back by the
+    // widget). Comparing filtered current vs unfiltered prior
+    // made the YoY chart lie whenever a status filter was set.
+    let priorOrders = ordersAll;
     if (filters.orderStatuses.length) {
-      orders = orders.filter((o) => filters.orderStatuses.includes(String(o.status)));
+      const byStatus = (o: DemoRecord) =>
+        filters.orderStatuses.includes(String(o.status));
+      orders = orders.filter(byStatus);
+      priorOrders = priorOrders.filter(byStatus);
     }
     let scopedProducts = products;
     if (filters.productCategory) {
@@ -76,12 +87,13 @@ export function ShopDashboard({ ctx }: { ctx: DemoCtx }) {
       );
     }
     const scopedProductIds = new Set(scopedProducts.map((p) => p.id));
+    const scopedOrderIds = new Set(orders.map((o) => o.id));
     const scopedItems = items.filter(
       (item) =>
         scopedProductIds.has(String(item.productId)) &&
-        orders.some((o) => o.id === item.orderId),
+        scopedOrderIds.has(String(item.orderId)),
     );
-    return { orders, ordersAll, customers, products: scopedProducts, items: scopedItems };
+    return { orders, priorOrders, customers, products: scopedProducts, items: scopedItems };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctx.state, filters]);
 
@@ -98,7 +110,9 @@ export function ShopDashboard({ ctx }: { ctx: DemoCtx }) {
   }
   const repeatCustomers = [...ordersByCustomer.values()].filter((c) => c > 1).length;
   const cancelled = orders.filter((o) => o.status === 'cancelled').length;
-  const flagged = flaggedOrders(ctx.state) as unknown as DemoRecord[];
+  const flagged = (
+    flaggedOrders(ctx.state) as unknown as DemoRecord[]
+  ).filter((order) => recordInTenant(ctx, order, 'orders'));
 
   const revenueByProduct = new Map<string, number>();
   for (const item of items) {
@@ -171,8 +185,7 @@ export function ShopDashboard({ ctx }: { ctx: DemoCtx }) {
             onChange={(v) =>
               setFilters((f) => ({ ...f, productCategory: (v as string) ?? null }))
             }
-            options={ctx
-              .all('productCategories')
+            options={tenantRecords(ctx, 'productCategories')
               .map((c) => ({ value: c.id, label: String(c.name) }))}
             searchable
           />
@@ -192,7 +205,7 @@ export function ShopDashboard({ ctx }: { ctx: DemoCtx }) {
           cancelled={cancelled}
           revenue={revenue}
         />
-        <OrdersYearOverYearWidget orders={orders} ordersAll={data.ordersAll} />
+        <OrdersYearOverYearWidget orders={orders} ordersAll={data.priorOrders} />
         <CustomerGrowthWidget
           customers={customersInDateRange(
             customers,

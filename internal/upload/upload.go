@@ -260,22 +260,28 @@ type Session struct {
 // to resume (which chunks are missing, how many bytes landed)
 // without exposing server paths or the owning tenant.
 type Snapshot struct {
-	UploadID       string     `json:"uploadId"`
-	Key            string     `json:"key"`
-	Filename       string     `json:"filename"`
-	MIMEType       string     `json:"mimeType"`
-	Size           int64      `json:"size"`
-	ChunkSize      int64      `json:"chunkSize"`
-	ChunkCount     int        `json:"chunkCount"`
-	Status         string     `json:"status"`
-	ReceivedBytes  int64      `json:"receivedBytes"`
-	ReceivedChunks []int      `json:"receivedChunks"`
-	MissingChunks  []int      `json:"missingChunks"`
-	Checksum       string     `json:"checksum,omitempty"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	UpdatedAt      time.Time  `json:"updatedAt"`
-	ExpiresAt      time.Time  `json:"expiresAt"`
-	CompletedAt    *time.Time `json:"completedAt,omitempty"`
+	UploadID       string `json:"uploadId"`
+	Key            string `json:"key"`
+	Filename       string `json:"filename"`
+	MIMEType       string `json:"mimeType"`
+	Size           int64  `json:"size"`
+	ChunkSize      int64  `json:"chunkSize"`
+	ChunkCount     int    `json:"chunkCount"`
+	Status         string `json:"status"`
+	ReceivedBytes  int64  `json:"receivedBytes"`
+	ReceivedChunks []int  `json:"receivedChunks"`
+	MissingChunks  []int  `json:"missingChunks"`
+	Checksum       string `json:"checksum,omitempty"`
+	// PreviewURL/DownloadURL are the auth+tenant-scoped serving
+	// routes for the assembled file. They are only present once
+	// completed — before that there is nothing to serve, and a
+	// client must not swap its local preview for a 409.
+	PreviewURL  string     `json:"previewUrl,omitempty"`
+	DownloadURL string     `json:"downloadUrl,omitempty"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
+	ExpiresAt   time.Time  `json:"expiresAt"`
+	CompletedAt *time.Time `json:"completedAt,omitempty"`
 }
 
 // chunkLen is the expected byte length of chunk index: chunkSize
@@ -308,7 +314,7 @@ func (s *Session) snapshot() Snapshot {
 	if checksum == "" {
 		checksum = s.Checksum
 	}
-	return Snapshot{
+	snap := Snapshot{
 		UploadID: s.ID, Key: s.Key, Filename: s.Filename,
 		MIMEType: s.MIMEType, Size: s.Size, ChunkSize: s.ChunkSize,
 		ChunkCount: s.ChunkCount, Status: s.Status,
@@ -317,6 +323,11 @@ func (s *Session) snapshot() Snapshot {
 		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 		ExpiresAt: s.ExpiresAt, CompletedAt: s.CompletedAt,
 	}
+	if s.Status == StatusCompleted {
+		snap.PreviewURL = "/api/uploads/" + s.ID + "/preview"
+		snap.DownloadURL = "/api/uploads/" + s.ID + "/download"
+	}
+	return snap
 }
 
 type initWindow struct {
@@ -915,6 +926,71 @@ func (m *Manager) Abort(org, id string) error {
 	}
 	m.remove(sess)
 	return nil
+}
+
+// File is an opened assembled upload, ready to serve. The caller
+// owns Content and must close it. Filename/MIMEType are the
+// validated declarations from Init (never a client-supplied path),
+// Size/ModTime describe the bytes on disk, and Checksum is the
+// verified whole-file SHA-256 (a strong ETag).
+type File struct {
+	Filename string
+	MIMEType string
+	Size     int64
+	ModTime  time.Time
+	Checksum string
+	Content  io.ReadSeekCloser
+}
+
+// Open resolves a completed upload for org and opens its assembled
+// file for preview/download. Scoping is exactly lookup's: another
+// tenant's id, a malformed id (path traversal included — only
+// server-generated 32-hex ids ever reach the filesystem) and a
+// missing id are all errNotFound, an expired one is CodeExpired,
+// and an unfinished session of the caller's own tenant is
+// CodeConflict (there is no assembled file yet). The on-disk path
+// comes from the server-generated session key through filePath's
+// containment check, never from the request.
+func (m *Manager) Open(org, id string) (*File, error) {
+	sess, err := m.lookup(org, id)
+	if err != nil {
+		return nil, err
+	}
+	sess.mu.Lock()
+	if sess.Status != StatusCompleted {
+		sess.mu.Unlock()
+		return nil, fail(CodeConflict, "upload is not completed yet")
+	}
+	key, filename, mimeType, checksum := sess.Key, sess.Filename, sess.MIMEType, sess.FinalChecksum
+	var completedAt time.Time
+	if sess.CompletedAt != nil {
+		completedAt = *sess.CompletedAt
+	}
+	sess.mu.Unlock()
+
+	path, err := m.filePath(key)
+	if err != nil {
+		return nil, errNotFound
+	}
+	content, err := os.Open(path)
+	if err != nil {
+		// Retention sweep or a lost temp dir raced us: the file
+		// is gone, which is a 404, not a 500.
+		return nil, errNotFound
+	}
+	info, err := content.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		content.Close()
+		return nil, errNotFound
+	}
+	modTime := info.ModTime()
+	if !completedAt.IsZero() {
+		modTime = completedAt
+	}
+	return &File{
+		Filename: filename, MIMEType: mimeType, Size: info.Size(),
+		ModTime: modTime, Checksum: checksum, Content: content,
+	}, nil
 }
 
 // CleanupExpired removes every session past its expiry — stale

@@ -2,6 +2,10 @@
 
 import { type UploadedFileItem } from 'filament-ui-react/components/forms';
 import {
+  resolveStoredFileUrl,
+  uploadIdFromKey,
+} from '../../lib/resumable-upload';
+import {
   type DemoCtx,
   type DemoRecord,
   type FieldDef,
@@ -58,25 +62,60 @@ function fileDisplayName(url: string, fallback: string): string {
   return url.split('/').pop() || fallback;
 }
 
+/** MIME type guessed from a stored name's extension (re-edit
+ *  items carry no server metadata; the preview route serves the
+ *  real declared type, this only steers the package's preview
+ *  renderer — image vs video vs generic file tile). */
+const MIME_BY_EXTENSION: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+  csv: 'text/csv',
+  json: 'application/json',
+  zip: 'application/zip',
+};
+
+function mimeForName(name: string): string {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  return MIME_BY_EXTENSION[ext] ?? 'application/octet-stream';
+}
+
 /**
  * One already-stored file as a form item. Seeded records hold
- * http(s) URLs (previewable); records saved after a resumable
- * upload hold the storage key (uploads/<id>/<filename>) — the
- * API serves no download route, so a key rides as `path`, never
- * as a `url` the preview would 404 on.
+ * http(s) URLs; records saved after a resumable upload hold the
+ * storage key (uploads/<id>/<filename>), which rides as `path`
+ * (what coerceData persists again) plus the auth+tenant-scoped
+ * preview route as `url`, so re-editing shows the actual image/
+ * video instead of a generic tile. Legacy placeholder paths get
+ * neither url nor a previewable type claim beyond their name.
  */
 function existingFileItem(
   stored: string,
   index: number,
   fallbackName: string,
 ): UploadedFileItem {
-  const isUrl = /^https?:\/\//.test(stored);
+  const name = fileDisplayName(stored, fallbackName);
+  const uploadId = uploadIdFromKey(stored);
+  const url = resolveStoredFileUrl(stored);
   return {
-    id: `existing-${index}`,
-    name: fileDisplayName(stored, fallbackName),
+    id: uploadId ?? `existing-${index}`,
+    name,
     size: 0,
-    type: 'image/jpeg',
-    ...(isUrl ? { url: stored } : { path: stored }),
+    type: mimeForName(name),
+    ...(uploadId ? { path: stored } : {}),
+    ...(url ? { url } : {}),
+    ...(!uploadId && !url ? { path: stored } : {}),
   } as UploadedFileItem;
 }
 

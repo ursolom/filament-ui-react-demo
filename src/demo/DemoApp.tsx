@@ -75,11 +75,24 @@ export function DemoApp({
         if (cancelled || !data) return;
         if (data.user) {
           const user = ensureDemoUser(ctx, data.user);
-          if (store.getState().session.userId !== user.id) {
-            store.setSession({
-              userId: user.id,
-              panel: pathname.startsWith('/app') ? 'app' : 'admin',
-            });
+          const session = store.getState().session;
+          const panel = pathname.startsWith('/app') ? 'app' : 'admin';
+          // Adopt the server user AND its organization: a stale
+          // local tenantId (seed team_1) must not scope a Globex
+          // or registered session to the demo tenant. In the app
+          // panel tenantId is the viewed team, so only replace
+          // it when it names a different seeded organization.
+          const tenantId =
+            panel === 'admin'
+              ? (data.user.organizationId ?? session.tenantId)
+              : session.tenantId === 'team_1' ||
+                  session.tenantId === 'team_2'
+                ? data.user.organizationId === session.tenantId
+                  ? session.tenantId
+                  : ((user.teamIds as string[] | undefined)?.[0] ?? null)
+                : session.tenantId;
+          if (session.userId !== user.id || session.tenantId !== tenantId) {
+            store.setSession({ userId: user.id, panel, tenantId });
           }
         } else if (store.getState().session.userId) {
           store.logout();

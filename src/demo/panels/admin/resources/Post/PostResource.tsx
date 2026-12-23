@@ -15,6 +15,7 @@ import {
 import { type ColumnDef } from 'filament-ui-react/components/tables';
 import { type Post } from 'filament-ui-react/state';
 import { postGlobalSearch } from '../meta';
+import { resolveStoredFileUrl } from '../../../../lib/resumable-upload';
 
 /* ------------------------------------------------------------------ */
 /* DEMO-RESOURCE-006 — Blog / Posts                                    */
@@ -137,7 +138,19 @@ export const PostResource: ResourceDef = {
             format: (value) => (Array.isArray(value) ? value.join(', ') : ''),
           },
           // Hidden label in source; empty label is the closest descriptor.
-          { name: 'image', kind: 'image', label: '' },
+          // Uploaded images are storage keys: resolve to the
+          // auth-scoped preview route, seeded URLs pass through.
+          {
+            name: 'image',
+            kind: 'image',
+            label: '',
+            // Same seeded fallback as the table column, so a post
+            // without an uploaded image doesn't render an empty
+            // placeholder box on the view page.
+            getState: (record) =>
+              resolveStoredFileUrl(record.image) ??
+              `https://picsum.photos/seed/${record.id}/640/360`,
+          },
         ],
       },
       {
@@ -152,20 +165,17 @@ export const PostResource: ResourceDef = {
   // equivalent; image alt text `View {title}` likewise.
   columns: (ctx) => [
     // Media collection `post-images`, `thumb` conversion (40x40).
-    // Seeded images are deterministic picsum URLs; legacy local
-    // placeholder paths fall back to the same seeded URL, and the
-    // image cell renders a fallback tile on load error.
+    // Seeded images are deterministic picsum URLs; an uploaded
+    // image is a storage key resolving to the auth-scoped preview
+    // route. Legacy placeholder paths fall back to the seeded URL.
     {
       name: 'image',
       kind: 'image',
       label: 'Image',
       imageSize: 40,
       getState: (record) =>
-        typeof record.image === 'string' &&
-        record.image !== '' &&
-        !record.image.startsWith('/images/')
-          ? record.image
-          : `https://picsum.photos/seed/${record.id}/80/80`,
+        resolveStoredFileUrl(record.image) ??
+        `https://picsum.photos/seed/${record.id}/80/80`,
     },
     { name: 'title', label: 'Title', sortable: true, searchable: true },
     {

@@ -364,7 +364,10 @@ export function buildSeedState(
       emailVerifiedAt: daysBeforeAnchor(rng, 360),
       password: null, // simulation only — never a real credential (MOCK §3)
       rememberToken: null,
-      teamIds: teams.map((t) => t.id),
+      // Only the first team is the demo user's (server seed
+      // parity: user_1 -> team_1); the second seeded team is
+      // another tenant, not a switcher option.
+      teamIds: teams.slice(0, 1).map((t) => t.id),
       ...stamps(360),
     },
   ];

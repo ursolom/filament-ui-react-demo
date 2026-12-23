@@ -962,10 +962,13 @@ func Search(org, q string, limit int) map[string][]any {
 	return out
 }
 
-// Notifications returns database notifications, newest first.
-// unread keeps only those with no readAt; limit caps the result
-// (default 50, max 100).
-func Notifications(org string, unread bool, limit int) []any {
+// Notifications returns one user's database notifications, newest
+// first. Notifications are personal: scoping is organization AND
+// user, so a colleague in the same tenant never receives (or can
+// probe) another user's bell items. An empty userID matches
+// nothing. unread keeps only those with no readAt; limit caps the
+// result (default 50, max 100).
+func Notifications(org, userID string, unread bool, limit int) []any {
 	org = tenant.Normalize(org)
 	if limit < 1 {
 		limit = 50
@@ -980,7 +983,8 @@ func Notifications(org string, unread bool, limit int) []any {
 	out := make([]any, 0, len(m))
 	for _, v := range m {
 		rec, _ := v.(map[string]any)
-		if rec == nil || recordOrg("", rec) != org {
+		if rec == nil || recordOrg("", rec) != org ||
+			userID == "" || rec["userId"] != userID {
 			continue
 		}
 		if unread {
@@ -1056,20 +1060,109 @@ func mergeRecords(e Envelope, rows map[recordKey]any) {
 	e["entities"] = ents
 }
 
-// MarkNotificationRead sets readAt. Notifications live only in the
+// notificationFor returns the notification id when it belongs to
+// org+user; another user's (or tenant's) id is indistinguishable
+// from a missing one. Caller holds mu.
+func notificationFor(org, userID, id string) (map[string]any, map[string]any, bool) {
+	m, _ := state["databaseNotifications"].(map[string]any)
+	rec, ok := m[id].(map[string]any)
+	if !ok || recordOrg("", rec) != tenant.Normalize(org) ||
+		userID == "" || rec["userId"] != userID {
+		return nil, nil, false
+	}
+	return m, rec, true
+}
+
+// MarkNotificationRead stamps readAt with the actual read time
+// (it was a hard-coded seed timestamp, so "read just now" sorted
+// and displayed as months old). Notifications live only in the
 // app_state document, so no record mirror write is scheduled.
-func MarkNotificationRead(org, id string) bool {
+func MarkNotificationRead(org, userID, id string) bool {
+	ensureLoaded()
+	mu.Lock()
+	defer mu.Unlock()
+	_, rec, ok := notificationFor(org, userID, id)
+	if !ok {
+		return false
+	}
+	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	rec["readAt"] = now
+	rec["updatedAt"] = now
+	scheduleLocked(true, nil, nil, "", false)
+	return true
+}
+
+// DeleteNotification removes one of the user's notifications, so
+// dismissing a bell item survives the next server reload instead
+// of resurrecting from the app_state document.
+func DeleteNotification(org, userID, id string) bool {
+	ensureLoaded()
+	mu.Lock()
+	defer mu.Unlock()
+	m, _, ok := notificationFor(org, userID, id)
+	if !ok {
+		return false
+	}
+	delete(m, id)
+	scheduleLocked(true, nil, nil, "", false)
+	return true
+}
+
+// MarkAllNotificationsRead stamps every unread notification of
+// the user read in one pass (the bell's "mark all" action).
+// Returns how many changed.
+func MarkAllNotificationsRead(org, userID string) int {
+	if userID == "" {
+		return 0
+	}
 	ensureLoaded()
 	mu.Lock()
 	defer mu.Unlock()
 	m, _ := state["databaseNotifications"].(map[string]any)
-	rec, ok := m[id].(map[string]any)
-	if !ok || recordOrg("", rec) != tenant.Normalize(org) {
-		return false
+	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	changed := 0
+	for _, v := range m {
+		rec, ok := v.(map[string]any)
+		if !ok || recordOrg("", rec) != tenant.Normalize(org) ||
+			rec["userId"] != userID {
+			continue
+		}
+		if readAt, _ := rec["readAt"].(string); readAt == "" {
+			rec["readAt"] = now
+			rec["updatedAt"] = now
+			changed++
+		}
 	}
-	rec["readAt"] = "2026-01-15T12:00:00.000Z"
-	scheduleLocked(true, nil, nil, "", false)
-	return true
+	if changed > 0 {
+		scheduleLocked(true, nil, nil, "", false)
+	}
+	return changed
+}
+
+// DeleteAllNotifications clears the user's bell items server-side
+// (the "clear all" action). Returns how many were removed.
+func DeleteAllNotifications(org, userID string) int {
+	if userID == "" {
+		return 0
+	}
+	ensureLoaded()
+	mu.Lock()
+	defer mu.Unlock()
+	m, _ := state["databaseNotifications"].(map[string]any)
+	removed := 0
+	for id, v := range m {
+		rec, ok := v.(map[string]any)
+		if !ok || recordOrg("", rec) != tenant.Normalize(org) ||
+			rec["userId"] != userID {
+			continue
+		}
+		delete(m, id)
+		removed++
+	}
+	if removed > 0 {
+		scheduleLocked(true, nil, nil, "", false)
+	}
+	return removed
 }
 
 // Backend reports which persistence is active.

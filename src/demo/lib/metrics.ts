@@ -2,8 +2,12 @@
 
 import { type DemoRecord } from '../types';
 
-export const num = (value: unknown): number =>
-  typeof value === 'number' ? value : Number(value ?? 0) || 0;
+export const num = (value: unknown): number => {
+  const n = typeof value === 'number' ? value : Number(value ?? 0);
+  // NaN/Infinity from a malformed record must not poison a
+  // whole widget's series.
+  return Number.isFinite(n) ? n : 0;
+};
 
 export function monthLabels(count = 12): string[] {
   const labels: string[] = [];
@@ -27,6 +31,7 @@ export function byMonth(
     const raw = record[dateField];
     if (!raw) continue;
     const date = new Date(String(raw));
+    if (Number.isNaN(date.getTime())) continue;
     const monthsAgo =
       (now.getFullYear() - yearOffset - date.getFullYear()) * 12 +
       (now.getMonth() - date.getMonth());
@@ -50,6 +55,7 @@ export function sumByMonth(
     const raw = record[dateField];
     if (!raw) continue;
     const date = new Date(String(raw));
+    if (Number.isNaN(date.getTime())) continue;
     const monthsAgo =
       (now.getFullYear() - date.getFullYear()) * 12 + (now.getMonth() - date.getMonth());
     if (monthsAgo >= 0 && monthsAgo < count) {
