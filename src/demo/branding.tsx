@@ -16,27 +16,18 @@ export const BRAND_LINKS = [
   { label: 'GitHub', href: 'https://github.com/ursolom/filament-ui-react' },
 ] as const;
 
-/**
- * FR monogram: geometric F and R sharing one baseline and bar
- * weight, the R leg leaving its bowl. Simple mark, currentColor
- * so each surface themes it.
- */
+/** Official filament-ui-react logo (public/logo.svg). */
 export function BrandMark({ size = 28 }: { size?: number }) {
   return (
-    <svg
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src="/logo.svg"
+      alt=""
       width={size}
       height={size}
-      viewBox="0 0 32 32"
       aria-hidden="true"
-      focusable="false"
       className="fi-demo-brand-mark"
-    >
-      <path
-        fill="currentColor"
-        fillRule="evenodd"
-        d="M3 4h12v4.5H7.5V14H13v4.5H7.5V28H3V4zm13 0h13v13h-3.8L30 28h-5.2l-4.3-11H20.5v11H16V4zm4.5 4.5V13h4V8.5h-4z"
-      />
-    </svg>
+    />
   );
 }
 

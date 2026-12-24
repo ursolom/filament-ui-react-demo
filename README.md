@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="public/logo.svg" alt="filament-ui-react logo" width="128" height="128" />
+
 # filament-ui-react-demo
 
 **The official Filament Demo, rebuilt with React + Next.js + Go — powered by [`filament-ui-react`](https://www.npmjs.com/package/filament-ui-react).**
