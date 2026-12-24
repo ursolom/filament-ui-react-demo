@@ -85,8 +85,8 @@ const (
 	cloudinarySignBodyLimit = 16 << 10
 	// Default caps: images are bounded tighter than video/raw.
 	// CLOUDINARY_UPLOAD_MAX_BYTES overrides both.
-	cloudinaryMaxImageBytes = 100 << 20
-	cloudinaryMaxFileBytes  = 512 << 20
+	cloudinaryMaxImageBytes = 10 << 20
+	cloudinaryMaxFileBytes  = 25 << 20
 	// Signatures are bearer capabilities for one asset; a
 	// generous per-user hourly budget still stops a compromised
 	// session minting them in bulk.
@@ -502,6 +502,11 @@ func cloudinarySign(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// cloudinaryPreviewClient is the Admin API client for preview
+// lookups; tests swap in a fake transport to assert exactly
+// which public_ids are queried.
+var cloudinaryPreviewClient = &http.Client{Timeout: 10 * time.Second}
+
 var cloudinaryPublicIDRE = regexp.MustCompile(`^upload_[0-9a-f]{32}$`)
 
 // cloudinaryPreview resolves a legacy stored value that is only
@@ -529,35 +534,34 @@ func cloudinaryPreview(w http.ResponseWriter, r *http.Request, publicID string) 
 		return
 	}
 	tenantSegment := sanitizeCloudinarySegment(org)
-	candidates := []string{
-		cfg.folder + "/" + tenantSegment + "/" + publicID,
-		publicID, // legacy fixed-folder accounts ignored the prefix
-	}
-	client := &http.Client{Timeout: 10 * time.Second}
+	// Tenant-prefixed candidate only. A bare public_id fallback
+	// would resolve assets outside the caller's tenant folder
+	// (legacy fixed-folder uploads included), so it is
+	// deliberately not tried: another tenant's id must 404.
+	candidate := cfg.folder + "/" + tenantSegment + "/" + publicID
+	client := cloudinaryPreviewClient
 	for _, resourceType := range []string{"image", "video", "raw"} {
-		for _, candidate := range candidates {
-			endpoint := fmt.Sprintf(
-				"https://api.cloudinary.com/v1_1/%s/resources/%s/upload/%s",
-				cfg.cloudName, resourceType, url.PathEscape(candidate),
-			)
-			req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoint, nil)
-			if err != nil {
-				continue
-			}
-			req.SetBasicAuth(cfg.apiKey, cfg.apiSecret)
-			resp, err := client.Do(req)
-			if err != nil {
-				continue
-			}
-			var body struct {
-				SecureURL string `json:"secure_url"`
-			}
-			_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body)
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK && strings.HasPrefix(body.SecureURL, "https://") {
-				http.Redirect(w, r, body.SecureURL, http.StatusFound)
-				return
-			}
+		endpoint := fmt.Sprintf(
+			"https://api.cloudinary.com/v1_1/%s/resources/%s/upload/%s",
+			cfg.cloudName, resourceType, url.PathEscape(candidate),
+		)
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoint, nil)
+		if err != nil {
+			continue
+		}
+		req.SetBasicAuth(cfg.apiKey, cfg.apiSecret)
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+		var body struct {
+			SecureURL string `json:"secure_url"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body)
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && strings.HasPrefix(body.SecureURL, "https://") {
+			http.Redirect(w, r, body.SecureURL, http.StatusFound)
+			return
 		}
 	}
 	httpx.JSON(w, 404, map[string]string{"error": "not found"})

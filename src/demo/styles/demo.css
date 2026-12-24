@@ -242,6 +242,7 @@
 /* The package panels CSS sizes .fi-demo-auth-logo as the old
    7.5rem gradient "filament" wordmark; the FR lockup needs its
    natural width and solid color. Higher specificity on purpose. */
+.fi-simple-layout[data-theme='demo'] .fi-simple-header .fi-simple-logo .fi-demo-auth-logo,
 .fi-simple-layout[data-theme] .fi-simple-logo .fi-demo-auth-logo,
 .fi-demo-auth-logo {
   display: inline-block;

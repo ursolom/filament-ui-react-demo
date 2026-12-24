@@ -9,7 +9,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"testing"
@@ -243,5 +245,76 @@ func TestCloudinarySecretWhitespaceTrimmed(t *testing.T) {
 	}
 	if _, ok := params["folder"]; ok {
 		t.Fatalf("legacy folder param still signed: %v", params)
+	}
+}
+
+// previewTransport fakes the Cloudinary Admin API: it records
+// every queried public_id (decoded) and only "finds" the asset
+// when the queried id equals existsAt.
+type previewTransport struct {
+	existsAt string
+	queried  []string
+}
+
+func (pt *previewTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	decoded, err := url.PathUnescape(req.URL.EscapedPath())
+	if err != nil {
+		decoded = req.URL.Path
+	}
+	_, queried, _ := strings.Cut(decoded, "/upload/")
+	pt.queried = append(pt.queried, queried)
+	status, body := http.StatusNotFound, `{"error":{"message":"not found"}}`
+	if queried == pt.existsAt {
+		status = http.StatusOK
+		body = `{"secure_url":"https://res.cloudinary.com/demo-cloud/image/upload/v1/x.jpg"}`
+	}
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Request:    req,
+	}, nil
+}
+
+// The preview lookup must only ever query the caller's
+// tenant-prefixed public_id. A bare-id fallback would resolve
+// another tenant's (or a legacy fixed-folder) asset, so an
+// asset that exists only at the bare id must 404.
+func TestCloudinaryPreviewTenantOnly(t *testing.T) {
+	useFakeCloudinaryEnv(t)
+	publicID := "upload_0123456789abcdef0123456789abcdef"
+	path := "/api/uploads/cloudinary/preview/" + publicID
+	original := cloudinaryPreviewClient
+	t.Cleanup(func() { cloudinaryPreviewClient = original })
+
+	bareOnly := &previewTransport{existsAt: publicID}
+	cloudinaryPreviewClient = &http.Client{Transport: bareOnly}
+	if rec := do(http.MethodGet, path, ""); rec.Code != 404 {
+		t.Fatalf("bare-only asset: %d %s, want 404", rec.Code, rec.Body)
+	}
+	if len(bareOnly.queried) != 3 {
+		t.Fatalf("queried %v, want one lookup per resource type", bareOnly.queried)
+	}
+	for _, queried := range bareOnly.queried {
+		if queried != "filament-ui-react-demo/team_1/"+publicID {
+			t.Fatalf("queried %q, want tenant-prefixed only", queried)
+		}
+	}
+
+	tenantAsset := &previewTransport{
+		existsAt: "filament-ui-react-demo/team_1/" + publicID,
+	}
+	cloudinaryPreviewClient = &http.Client{Transport: tenantAsset}
+	rec := do(http.MethodGet, path, "")
+	if rec.Code != http.StatusFound ||
+		!strings.HasPrefix(rec.Header().Get("Location"), "https://res.cloudinary.com/") {
+		t.Fatalf("tenant asset: %d Location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestCloudinaryDefaultSizeCaps(t *testing.T) {
+	if cloudinaryMaxImageBytes != 10<<20 || cloudinaryMaxFileBytes != 25<<20 {
+		t.Fatalf("caps image=%d file=%d, want 10MiB/25MiB",
+			cloudinaryMaxImageBytes, cloudinaryMaxFileBytes)
 	}
 }
