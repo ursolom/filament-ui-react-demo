@@ -171,6 +171,13 @@ func Dispatch(w http.ResponseWriter, r *http.Request) {
 		})
 	case match(seg, "uploads"), match(seg, "uploads", "init"):
 		only(w, r, http.MethodPost, uploadInit)
+	case len(seg) == 4 && seg[0] == "uploads" && seg[1] == "cloudinary" && seg[2] == "preview":
+		// Legacy bare-public_id stored values -> delivery URL.
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			cloudinaryPreview(w, r, seg[3])
+		} else {
+			methodNotAllowed(w)
+		}
 	case match(seg, "uploads", "cloudinary", "sign"):
 		// Signed direct-to-Cloudinary uploads (cloudinary.go).
 		// Not public: Dispatch already required a session and

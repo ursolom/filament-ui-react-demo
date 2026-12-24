@@ -13,6 +13,7 @@ import {
   uploadedFileDownloadUrl,
   uploadedFilePreviewUrl,
 } from './resumable-upload';
+import { storedFileValue } from '../engine/form/form-data';
 
 const UPLOAD_ID = '0123456789abcdef0123456789abcdef';
 
@@ -92,5 +93,37 @@ describe('demo resumable upload endpoint', () => {
       assert.equal(uploadedFilePreviewUrl(junk), undefined, String(junk));
       assert.equal(resolveStoredFileUrl(junk), undefined, String(junk));
     }
+  });
+  test('legacy bare Cloudinary public_id resolves via the Go preview route', () => {
+    const publicId = `upload_${UPLOAD_ID}`;
+    assert.equal(
+      resolveStoredFileUrl(publicId),
+      `/api/uploads/cloudinary/preview/${publicId}`,
+    );
+    assert.equal(resolveStoredFileUrl('upload_xyz'), undefined);
+  });
+
+  test('storedFileValue persists secure_url for Cloudinary, key for local', () => {
+    // Cloudinary: path is the bare public_id — persisting it lost
+    // the preview after refresh.
+    assert.equal(
+      storedFileValue({
+        id: `upload_${UPLOAD_ID}`,
+        path: `upload_${UPLOAD_ID}`,
+        url: `https://res.cloudinary.com/demo/image/upload/v1/folder/upload_${UPLOAD_ID}.jpg`,
+        name: 'my photo.jpg',
+      } as never),
+      `https://res.cloudinary.com/demo/image/upload/v1/folder/upload_${UPLOAD_ID}.jpg#name=my%20photo.jpg`,
+    );
+    // Local resumable: storage key.
+    assert.equal(
+      storedFileValue({
+        id: UPLOAD_ID,
+        path: `uploads/${UPLOAD_ID}/photo.jpg`,
+        url: `/api/uploads/${UPLOAD_ID}/preview`,
+        name: 'photo.jpg',
+      } as never),
+      `uploads/${UPLOAD_ID}/photo.jpg`,
+    );
   });
 });

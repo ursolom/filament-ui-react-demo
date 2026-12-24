@@ -94,10 +94,25 @@ export function uploadedFileDownloadUrl(stored: unknown): string | undefined {
  * is undefined so callers can fall back instead of rendering a
  * broken relative path.
  */
+/**
+ * Legacy Cloudinary records persisted only the bare public_id
+ * (upload_<32 hex>, derived server-side in cloudinary.go) with no
+ * URL/mime/name, so re-edit showed a generic row. The Go API
+ * resolves it back to the delivery URL (auth+tenant scoped).
+ */
+const CLOUDINARY_PUBLIC_ID_RE = /^upload_[0-9a-f]{32}$/;
+
+export function cloudinaryPreviewUrl(stored: unknown): string | undefined {
+  if (typeof stored !== 'string' || !CLOUDINARY_PUBLIC_ID_RE.test(stored)) {
+    return undefined;
+  }
+  return `${API_BASE}/api/uploads/cloudinary/preview/${stored}`;
+}
+
 export function resolveStoredFileUrl(stored: unknown): string | undefined {
   if (typeof stored !== 'string' || !stored) return undefined;
   if (/^https?:\/\//.test(stored)) return stored;
-  return uploadedFilePreviewUrl(stored);
+  return uploadedFilePreviewUrl(stored) ?? cloudinaryPreviewUrl(stored);
 }
 
 /**
