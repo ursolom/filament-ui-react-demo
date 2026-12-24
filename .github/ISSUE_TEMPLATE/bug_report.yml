@@ -1,0 +1,20 @@
+name: Bug report
+description: Something is broken or behaves differently from Filament
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting! A minimal reproduction helps a lot.
+  - type: textarea
+    id: what-happened
+    attributes: {label: What happened?, description: Expected vs actual behaviour.}
+    validations: {required: true}
+  - type: textarea
+    id: reproduction
+    attributes: {label: Minimal reproduction, description: Component + props, or steps on the live demo.}
+    validations: {required: true}
+  - type: input
+    id: versions
+    attributes: {label: Versions, description: "filament-ui-react, React, Tailwind CSS, browser."}
+    validations: {required: true}

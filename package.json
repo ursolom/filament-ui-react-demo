@@ -27,5 +27,27 @@
     "prisma": "7.10.1",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2"
-  }
+  },
+  "license": "MIT",
+  "author": {
+    "name": "Soliman Ramadan",
+    "url": "https://github.com/ursolom"
+  },
+  "homepage": "https://filament-ui-react-demo.vercel.app/admin",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ursolom/filament-ui-react-demo.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ursolom/filament-ui-react-demo/issues"
+  },
+  "keywords": [
+    "filament",
+    "react",
+    "nextjs",
+    "go",
+    "admin-panel",
+    "dashboard",
+    "demo"
+  ]
 }
