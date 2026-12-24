@@ -581,3 +581,96 @@
     inline-size: 4rem;
   }
 }
+
+/* Demo credentials card under the login form (LoginRoute footer
+   slot): the seeded account, printed in plain text with a
+   one-click sign-in, so visitors never have to guess it. The
+   footer itself is centered muted text, hence the explicit
+   alignment and colors here. */
+.fi-demo-login-credentials {
+  padding: 1rem;
+  border: 1px solid var(--role-border, currentColor);
+  border-radius: 0.75rem;
+  background-color: var(--role-hover-fill, transparent);
+  color: var(--role-text, inherit);
+  text-align: start;
+}
+
+.fi-demo-login-credentials-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.fi-demo-login-credentials-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0.75rem 0;
+}
+
+.fi-demo-login-credentials-list > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  align-items: baseline;
+}
+
+.fi-demo-login-credentials-list dt {
+  flex: 0 0 4.5rem;
+  font-size: 0.8125rem;
+  opacity: 0.7;
+}
+
+.fi-demo-login-credentials-list dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fi-demo-login-credentials-list code {
+  font-size: 0.875rem;
+  font-weight: 600;
+  user-select: all;
+}
+
+.fi-demo-login-credentials-button {
+  inline-size: 100%;
+  padding: 0.625rem 1rem;
+  border: none;
+  border-radius: 0.5rem;
+  background-color: var(--primary-600);
+  color: white;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dark .fi-demo-login-credentials-button {
+  background-color: var(--primary-500);
+}
+
+.fi-demo-login-credentials-button:hover:not(:disabled) {
+  background-color: var(--primary-500);
+}
+
+.fi-demo-login-credentials-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.fi-demo-login-credentials-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  opacity: 0.7;
+}
+
+.fi-demo-login-register {
+  margin: 1rem 0 0;
+}
+
+/* FeaturesOverview (DEMO-WIDGET-014) */
+.fi-demo-features-header {
+  display: flex;
