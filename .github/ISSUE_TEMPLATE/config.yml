@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://filament-ui-react.vercel.app/docs
+    about: Component docs, guides and AI files
+  - name: Live demo
+    url: https://filament-ui-react-demo.vercel.app/admin
+    about: See the package running as a full admin
+  - name: Security issue
+    url: https://github.com/ursolom/filament-ui-react/security/advisories/new
+    about: Report vulnerabilities privately, never in a public issue

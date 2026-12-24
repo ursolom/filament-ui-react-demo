@@ -1,4 +1,20 @@
+<div align="center">
+
 # filament-ui-react-demo
+
+**The official Filament Demo, rebuilt with React + Next.js + Go — powered by [`filament-ui-react`](https://www.npmjs.com/package/filament-ui-react).**
+
+[![package version](https://img.shields.io/npm/v/filament-ui-react.svg?label=filament-ui-react)](https://www.npmjs.com/package/filament-ui-react)
+[![license](https://img.shields.io/github/license/ursolom/filament-ui-react-demo.svg)](https://github.com/ursolom/filament-ui-react-demo/blob/main/LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/ursolom/filament-ui-react-demo?style=social)](https://github.com/ursolom/filament-ui-react-demo/stargazers)
+
+[**Live demo**](https://filament-ui-react-demo.vercel.app/admin) ·
+[**Package repo**](https://github.com/ursolom/filament-ui-react) ·
+[**Documentation**](https://filament-ui-react.vercel.app/docs) ·
+[**npm**](https://www.npmjs.com/package/filament-ui-react)
+
+</div>
+
 
 The Filament Demo as a standalone Next.js app, consuming the
 [`filament-ui-react`](https://github.com/ursolom/filament-ui-react) package
@@ -261,3 +277,13 @@ createdb -h /tmp/pgtest -p 55432 -U postgres filament_test
 FILAMENT_TEST_POSTGRES_URL='postgres://postgres@/filament_test?host=/tmp/pgtest&port=55432&sslmode=disable' \
   go test ./internal/pgintegration/ -count=1 -v
 ```
+
+## Community
+
+- 🐛 [Report a bug](https://github.com/ursolom/filament-ui-react-demo/issues/new?template=bug_report.yml)
+- 🤝 [Contributing guide](CONTRIBUTING.md)
+- 🔒 [Security policy](SECURITY.md)
+
+## License
+
+[MIT](LICENSE) © Soliman Ramadan. Independent recreation, not affiliated with the Filament team.
