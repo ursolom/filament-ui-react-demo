@@ -623,7 +623,7 @@
   background: var(--gray-900);
   box-shadow: 0 10px 30px color-mix(in oklch, black 50%, transparent), 0 0 0 1px color-mix(in oklch, white 10%, transparent);
 }
-/* npm 0.1.0: collapsed search field squeezed/hidden; icon until focus, then overlay */
+/* npm <0.1.2: collapsed search field squeezed/hidden; icon until focus, then overlay */
 .fi-layout-shell[data-sidebar-collapsed] .fi-global-search-ctn { margin-inline: auto; }
 .fi-layout-shell[data-sidebar-collapsed] .fi-global-search:not(:focus-within) .fi-global-search-kbd { display: none; }
 .fi-layout-shell[data-sidebar-collapsed] .fi-global-search:not(:focus-within) .fi-global-search-input-wrp { position: relative; }
