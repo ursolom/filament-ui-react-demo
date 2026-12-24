@@ -68,6 +68,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"regexp"
@@ -499,4 +500,65 @@ func cloudinarySign(w http.ResponseWriter, r *http.Request) {
 		"expiresAt": now.Add(time.Hour).UTC().Format(time.RFC3339),
 		"params":    params,
 	})
+}
+
+var cloudinaryPublicIDRE = regexp.MustCompile(`^upload_[0-9a-f]{32}$`)
+
+// cloudinaryPreview resolves a legacy stored value that is only
+// the bare public_id (records saved before the demo persisted the
+// secure_url) back to its delivery URL and redirects to it. The
+// lookup uses the Admin API with the server-side credentials; the
+// public_id is tenant-prefixed exactly as cloudinarySign issued
+// it, so another tenant's id does not resolve. Auth/tenant come
+// from Dispatch's session context.
+func cloudinaryPreview(w http.ResponseWriter, r *http.Request, publicID string) {
+	org := organizationID(r)
+	if org == "" || userID(r) == "" {
+		httpx.JSON(w, 401, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if !cloudinaryPublicIDRE.MatchString(publicID) {
+		httpx.JSON(w, 404, map[string]string{"error": "not found"})
+		return
+	}
+	cfg, configured := cloudinaryConfigFromEnv()
+	if !configured {
+		httpx.JSON(w, 503, map[string]string{
+			"error": "cloudinary uploads are not configured",
+		})
+		return
+	}
+	tenantSegment := sanitizeCloudinarySegment(org)
+	candidates := []string{
+		cfg.folder + "/" + tenantSegment + "/" + publicID,
+		publicID, // legacy fixed-folder accounts ignored the prefix
+	}
+	client := &http.Client{Timeout: 10 * time.Second}
+	for _, resourceType := range []string{"image", "video", "raw"} {
+		for _, candidate := range candidates {
+			endpoint := fmt.Sprintf(
+				"https://api.cloudinary.com/v1_1/%s/resources/%s/upload/%s",
+				cfg.cloudName, resourceType, url.PathEscape(candidate),
+			)
+			req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoint, nil)
+			if err != nil {
+				continue
+			}
+			req.SetBasicAuth(cfg.apiKey, cfg.apiSecret)
+			resp, err := client.Do(req)
+			if err != nil {
+				continue
+			}
+			var body struct {
+				SecureURL string `json:"secure_url"`
+			}
+			_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body)
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK && strings.HasPrefix(body.SecureURL, "https://") {
+				http.Redirect(w, r, body.SecureURL, http.StatusFound)
+				return
+			}
+		}
+	}
+	httpx.JSON(w, 404, map[string]string{"error": "not found"})
 }

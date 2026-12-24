@@ -105,17 +105,30 @@ function existingFileItem(
   index: number,
   fallbackName: string,
 ): UploadedFileItem {
-  const name = fileDisplayName(stored, fallbackName);
-  const uploadId = uploadIdFromKey(stored);
-  const url = resolveStoredFileUrl(stored);
+  // storedFileValue keeps the original filename in the URL
+  // fragment (Cloudinary secure_urls end in the public_id).
+  const fragmentName = stored.match(/#name=([^#]+)$/)?.[1];
+  const bare = fragmentName ? stored.slice(0, stored.indexOf('#name=')) : stored;
+  const name = fragmentName
+    ? decodeURIComponent(fragmentName)
+    : fileDisplayName(bare, fallbackName);
+  const uploadId = uploadIdFromKey(bare);
+  const url = resolveStoredFileUrl(bare);
+  const type = mimeForName(name);
   return {
     id: uploadId ?? `existing-${index}`,
     name,
     size: 0,
-    type: mimeForName(name),
-    ...(uploadId ? { path: stored } : {}),
+    // Legacy bare public_ids carry no extension; demo file fields
+    // are image/receipt fields, so preview as image instead of a
+    // generic tile (the resolver redirects to the real asset).
+    type: type === 'application/octet-stream' && url ? 'image/jpeg' : type,
+    ...(uploadId ? { path: bare } : {}),
     ...(url ? { url } : {}),
-    ...(!uploadId && !url ? { path: stored } : {}),
+    ...(!uploadId && !url ? { path: bare } : {}),
+    // https stored values ride as path too so a re-save without
+    // touching the field keeps the same record value.
+    ...(!uploadId && url && /^https?:\/\//.test(bare) ? { path: stored } : {}),
   } as UploadedFileItem;
 }
 
@@ -126,9 +139,27 @@ function existingFileItem(
  * persisted — it dies with the tab and would save as a broken
  * image reference.
  */
-function storedFileValue(item: UploadedFileItem): string {
+export function storedFileValue(item: UploadedFileItem): string {
+  // Local resumable uploads: the storage key resolves back to the
+  // preview route on reload, so persist the key.
+  if (item.path && uploadIdFromKey(item.path)) return item.path;
+  // Direct-to-Cloudinary uploads: `path` is the bare public_id,
+  // which alone loses URL/mime/name after refresh (generic row,
+  // no thumbnail). Persist the secure_url instead, with the
+  // original filename in the fragment for display.
+  const httpsUrl =
+    item.url && /^https?:\/\//.test(item.url)
+      ? item.url
+      : item.path && /^https?:\/\//.test(item.path)
+        ? item.path
+        : undefined;
+  if (httpsUrl) {
+    const bare = httpsUrl.split('#')[0];
+    return item.name && !bare.endsWith(`/${item.name}`)
+      ? `${bare}#name=${encodeURIComponent(item.name)}`
+      : httpsUrl;
+  }
   if (item.path) return item.path;
-  if (item.url && /^https?:\/\//.test(item.url)) return item.url;
   return item.name;
 }
 
