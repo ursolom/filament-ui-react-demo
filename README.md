@@ -36,12 +36,14 @@ relation managers, tenancy) recreated as a real product, not a mock:
   per-resource REST endpoints (Vercel Hobby function cap). Real
   auth (PBKDF2 hashes, signed HttpOnly session cookie, rate
   limiting), organization-scoped tenant isolation on every query.
-- **Data:** Prisma Postgres in production; in-memory seed with
-  identical semantics when `DATABASE_URL` is unset. Search,
-  filters, sorting and pagination run in SQL over the whole
-  dataset with DTO projection and relation labels in the same
-  query — opening Tasks requests only Tasks, 10 rows shown = 10
-  rows requested, no N+1, no whole-state dump (`/api/state` is
+- **Data:** Postgres (Prisma Postgres) when `DATABASE_URL` is
+  configured; otherwise an in-memory seed with identical
+  semantics — which is how the live demo currently runs, until
+  `DATABASE_URL` is set in Vercel. Search,
+  filters, sorting and pagination run server-side over the
+  whole dataset (in SQL when Postgres is configured) with DTO
+  projection and relation labels in the same query — opening
+  Tasks requests only Tasks, 10 rows shown = 10 rows requested, no N+1, no whole-state dump (`/api/state` is
   410 Gone).
 - **Uploads:** resumable chunked uploads (pause/resume/cancel/
   retry, persisted session key, optional SHA-256) with a Go
@@ -60,7 +62,7 @@ published on npm; this repo consumes it from the registry like any external
 consumer:
 
 ```json
-"filament-ui-react": "^0.1.6"
+"filament-ui-react": "^0.1.8"
 ```
 
 ## Run
@@ -71,8 +73,10 @@ bun run dev        # needs Go 1.26+ on PATH for route.go handlers
 ```
 
 Environment (see `.env.example`): `DATABASE_URL` (direct `postgres://`,
-Prisma Postgres) and `AUTH_SECRET` live in Vercel env vars only. Without
-`DATABASE_URL` the Go API falls back to the in-memory seed. Seed/migrate with
+Prisma Postgres) and `AUTH_SECRET` belong in Vercel env vars only.
+`DATABASE_URL` is not set on the live deployment yet, so the live
+demo currently runs on the in-memory seed; set it (and redeploy)
+to switch the Go API to Postgres. Seed/migrate with
 `bun run db:migrate && bun run db:seed`.
 
 ## Structure

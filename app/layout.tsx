@@ -6,7 +6,7 @@ import { THEME_INIT_SCRIPT } from 'filament-ui-react/tokens';
 export const metadata: Metadata = {
   title: 'filament-ui-react Demo',
   description:
-    'Live demo of filament-ui-react 0.1.6 — the Filament UI system recreated in React + TypeScript',
+    'Live demo of filament-ui-react 0.1.8 — the Filament UI system recreated in React + TypeScript',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
