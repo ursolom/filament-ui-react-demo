@@ -508,9 +508,8 @@ function ResourceListPageInner({
     deferFilters: def.deferFilters,
     defaultSort: def.defaultSort,
     headerActions: [] as ActionDef<DemoRecord>[],
-    recordActions: def.recordActionsGrouped
-      ? [{ label: 'Actions', icon: 'o-ellipsis-vertical' as const, actions: recordActions }]
-      : recordActions,
+    recordActions,
+    recordActionsGrouped: def.recordActionsGrouped,
     bulkActions,
     selectable: true,
     columnManager: true,
@@ -717,17 +716,9 @@ function ResourceListPageInner({
               }
             : {}),
           // Manage resources group row actions into one ellipsis menu
-          // (ManageRecordsPage merges its modal Edit/Delete into the
-          // group); flat rendering was the icon+text row-action bug.
-          recordActions: def.recordActionsGrouped
-            ? [
-                {
-                  label: 'Actions',
-                  icon: 'o-ellipsis-vertical' as const,
-                  actions: manageExtras,
-                },
-              ]
-            : manageExtras,
+          // (package recordActionsGrouped, 0.1.4+).
+          recordActions: manageExtras,
+          recordActionsGrouped: def.recordActionsGrouped,
         }}
       />
       {viewRecord && viewAction ? (
