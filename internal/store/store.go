@@ -57,11 +57,14 @@ const (
 	SecondOrganizationID  = tenant.SecondID
 )
 
-// recordKey identifies one record. Ids are globally unique across
-// organizations (the records primary key is (collection, id));
-// organizationID is carried so persistence writes the tenant
-// column and scoped resets only delete their own rows. Every read
-// and write additionally predicates on the caller's organization,
+// recordKey identifies one record. Ids are unique per
+// organization, not globally: the records primary key is
+// (organization_id, collection, id), so two organizations may
+// each own a record with the same id. That removes the old
+// existence oracle — creating a record whose id another
+// organization uses now succeeds in the caller's organization
+// (201, exactly like a fresh id) instead of answering 409.
+// Every read and write predicates on the caller's organization,
 // so a record of another organization is indistinguishable from a
 // missing one.
 type recordKey struct {
@@ -75,6 +78,49 @@ func keyOf(collection string, rec map[string]any) recordKey {
 	return recordKey{collection, tenant.Of(collection, rec), id}
 }
 
+// mapKey is the in-memory entities map key for one record:
+// "<len(organization)>:<organization>:<id>". The envelope's
+// per-collection maps are keyed by it (never by the bare id, which
+// two organizations may share); the record's own "id" field stays
+// the plain id every API response carries. The length prefix makes
+// the encoding unambiguous for arbitrary client-supplied ids, and
+// it stays plain JSON text — the envelope persists into the
+// app_state jsonb document, which cannot hold NUL bytes.
+func mapKey(org, id string) string {
+	org = tenant.Normalize(org)
+	return strconv.Itoa(len(org)) + ":" + org + ":" + id
+}
+
+// recID is a record's plain id (its map key may be composite).
+func recID(rec map[string]any) string {
+	id, _ := rec["id"].(string)
+	return id
+}
+
+// keyFromMapKey recovers a recordKey from a composite map key
+// (for the non-record values diffRecords can meet in a hand-built
+// envelope; a bare legacy key belongs to the default organization).
+func keyFromMapKey(coll, key string) recordKey {
+	if n, rest, ok := strings.Cut(key, ":"); ok {
+		if length, err := strconv.Atoi(n); err == nil &&
+			length >= 0 && length < len(rest) && rest[length] == ':' {
+			return recordKey{coll, tenant.Normalize(rest[:length]), rest[length+1:]}
+		}
+	}
+	return recordKey{coll, tenant.DefaultID, key}
+}
+
+// lookupLocked finds org's record id in a collection map. A record
+// found under the composite key belongs to org by construction;
+// the recordOrg check keeps legacy/hand-built maps honest.
+func lookupLocked(coll string, recs map[string]any, org, id string) (map[string]any, bool) {
+	rec, ok := recs[mapKey(org, id)].(map[string]any)
+	if !ok || recordOrg(coll, rec) != tenant.Normalize(org) {
+		return nil, false
+	}
+	return rec, true
+}
+
 // normalizeEnvelope stamps organizationId on every record and
 // notification that lacks one (legacy data belongs to the default
 // organization; a teams record is its own organization).
@@ -85,14 +131,25 @@ func normalizeEnvelope(e Envelope) Envelope {
 	if ents, ok := e["entities"].(map[string]any); ok {
 		for coll, raw := range ents {
 			if recs, ok := raw.(map[string]any); ok {
-				for id, r := range recs {
+				// Rekey by (organization, id): seed/app_state
+				// documents key records by bare id, but the live
+				// map must hold same-id records of several
+				// organizations side by side. Idempotent — a
+				// record already under its composite key lands
+				// on the same key.
+				rekeyed := make(map[string]any, len(recs))
+				for key, r := range recs {
 					if rec, ok := r.(map[string]any); ok {
 						if _, has := rec["id"]; !has {
-							rec["id"] = id
+							rec["id"] = key
 						}
 						rec[tenant.Field] = tenant.Of(coll, rec)
+						rekeyed[mapKey(recordOrg(coll, rec), recID(rec))] = rec
+					} else {
+						rekeyed[key] = r
 					}
 				}
+				ents[coll] = rekeyed
 			}
 		}
 	}
@@ -158,7 +215,7 @@ func ensureLoaded() {
 		if pool != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			_, _ = pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS app_state (id int PRIMARY KEY, data jsonb NOT NULL)`)
-			_, _ = pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS records (collection text NOT NULL, id text NOT NULL, organization_id text NOT NULL DEFAULT 'team_1', data jsonb NOT NULL, PRIMARY KEY (collection, id))`)
+			_, _ = pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS records (collection text NOT NULL, id text NOT NULL, organization_id text NOT NULL DEFAULT 'team_1', data jsonb NOT NULL, PRIMARY KEY (organization_id, collection, id))`)
 			// Converge a pre-tenant database (migration 0004 does
 			// the same for Prisma-managed installs): add the
 			// tenant column, backfill it from the record JSON
@@ -167,6 +224,19 @@ func ensureLoaded() {
 			// pattern every query now uses.
 			_, _ = pool.Exec(ctx, `ALTER TABLE records ADD COLUMN IF NOT EXISTS organization_id text NOT NULL DEFAULT 'team_1'`)
 			_, _ = pool.Exec(ctx, `UPDATE records SET organization_id = COALESCE(NULLIF(data->>'organizationId',''), CASE WHEN collection='teams' THEN id ELSE 'team_1' END) WHERE organization_id IS DISTINCT FROM COALESCE(NULLIF(data->>'organizationId',''), CASE WHEN collection='teams' THEN id ELSE 'team_1' END)`)
+			// Per-tenant ids (migration 0005): widen a legacy
+			// (collection, id) primary key to
+			// (organization_id, collection, id) so same-id
+			// records of different organizations coexist.
+			// Idempotent: only fires while the PK lacks the
+			// tenant column.
+			_, _ = pool.Exec(ctx, `DO $$ BEGIN
+				IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'records'::regclass AND contype = 'p'
+					AND NOT ('organization_id' = ANY (SELECT attname FROM pg_attribute WHERE attrelid = 'records'::regclass AND attnum = ANY (conkey)))) THEN
+					ALTER TABLE records DROP CONSTRAINT records_pkey;
+					ALTER TABLE records ADD PRIMARY KEY (organization_id, collection, id);
+				END IF;
+			END $$`)
 			_, _ = pool.Exec(ctx, `CREATE INDEX IF NOT EXISTS records_org_collection_idx ON records (organization_id, collection, id)`)
 			_, _ = pool.Exec(ctx, `CREATE INDEX IF NOT EXISTS records_org_collection_status_idx ON records (organization_id, collection, ((data ->> 'status')))`)
 			var raw []byte
@@ -411,13 +481,13 @@ func writeToDB(snap *persistSnapshot) error {
 		}
 		for k, b := range snap.fullRecords {
 			batch.Queue(
-				`INSERT INTO records (collection, id, organization_id, data) VALUES ($1,$2,$3,$4) ON CONFLICT (collection,id) DO UPDATE SET organization_id=EXCLUDED.organization_id, data=EXCLUDED.data`,
+				`INSERT INTO records (collection, id, organization_id, data) VALUES ($1,$2,$3,$4) ON CONFLICT (organization_id,collection,id) DO UPDATE SET data=EXCLUDED.data`,
 				k.collection, k.id, k.organizationID, b)
 		}
 	}
 	for k, b := range snap.upserts {
 		batch.Queue(
-			`INSERT INTO records (collection, id, organization_id, data) VALUES ($1,$2,$3,$4) ON CONFLICT (collection,id) DO UPDATE SET organization_id=EXCLUDED.organization_id, data=EXCLUDED.data WHERE records.organization_id=EXCLUDED.organization_id`,
+			`INSERT INTO records (collection, id, organization_id, data) VALUES ($1,$2,$3,$4) ON CONFLICT (organization_id,collection,id) DO UPDATE SET data=EXCLUDED.data`,
 			k.collection, k.id, k.organizationID, b)
 	}
 	for k := range snap.deletes {
@@ -470,7 +540,7 @@ func diffRecords(old, new Envelope) (map[recordKey][]byte, map[recordKey]bool) {
 			if rec != nil {
 				upserts[keyOf(coll, rec)] = b
 			} else {
-				upserts[recordKey{coll, tenant.DefaultID, id}] = b
+				upserts[keyFromMapKey(coll, id)] = b
 			}
 		}
 		for id, raw := range oldRecs {
@@ -478,7 +548,7 @@ func diffRecords(old, new Envelope) (map[recordKey][]byte, map[recordKey]bool) {
 				if rec, ok := raw.(map[string]any); ok {
 					deletes[keyOf(coll, rec)] = true
 				} else {
-					deletes[recordKey{coll, tenant.DefaultID, id}] = true
+					deletes[keyFromMapKey(coll, id)] = true
 				}
 			}
 		}
@@ -492,7 +562,7 @@ func diffRecords(old, new Envelope) (map[recordKey][]byte, map[recordKey]bool) {
 			if rec, ok := raw.(map[string]any); ok {
 				deletes[keyOf(coll, rec)] = true
 			} else {
-				deletes[recordKey{coll, tenant.DefaultID, id}] = true
+				deletes[keyFromMapKey(coll, id)] = true
 			}
 		}
 	}
@@ -532,9 +602,11 @@ func Reset(org string) Envelope {
 				ents[coll] = recs
 			}
 			freshRecs, _ := raw.(map[string]any)
-			for id, r := range freshRecs {
+			for key, r := range freshRecs {
+				// key is the composite (organization, id) map
+				// key seed() normalized to.
 				if rec, ok := r.(map[string]any); ok && recordOrg(coll, rec) == org {
-					recs[id] = rec
+					recs[key] = rec
 				}
 			}
 		}
@@ -602,7 +674,7 @@ func listLocked(org, coll, q string) ([]any, bool) {
 	}
 	needle := newSearchNeedle(q)
 	entries := make([]entry, 0, len(recs))
-	for id, raw := range recs {
+	for _, raw := range recs {
 		rec, _ := raw.(map[string]any)
 		if rec == nil || recordOrg(coll, rec) != org {
 			continue
@@ -610,7 +682,7 @@ func listLocked(org, coll, q string) ([]any, bool) {
 		if q != "" && !recordMatchesNeedle(rec, needle) {
 			continue
 		}
-		entries = append(entries, entry{id, rec})
+		entries = append(entries, entry{recID(rec), rec})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].id < entries[j].id })
 	out := make([]any, len(entries))
@@ -912,8 +984,8 @@ func Get(org, coll, id string) (any, bool) {
 	if !ok {
 		return nil, false
 	}
-	rec, ok := recs[id].(map[string]any)
-	if !ok || recordOrg(coll, rec) != tenant.Normalize(org) {
+	rec, ok := lookupLocked(coll, recs, org, id)
+	if !ok {
 		return nil, false
 	}
 	return rec, true
@@ -922,8 +994,10 @@ func Get(org, coll, id string) (any, bool) {
 // Put creates or replaces a record of org, persisting only that
 // record. The organization is forced to the caller's: a body
 // naming another organization cannot move or plant a record
-// there. It returns false for an unknown collection, and for an
-// id already owned by another organization (never overwritten).
+// there. An id another organization also uses is no conflict —
+// ids are per-organization, so the caller's record coexists with
+// theirs and neither overwrites the other. It returns false only
+// for an unknown collection.
 func Put(org, coll, id string, rec map[string]any) bool {
 	org = tenant.Normalize(org)
 	ensureLoaded()
@@ -933,12 +1007,9 @@ func Put(org, coll, id string, rec map[string]any) bool {
 	if !ok {
 		return false
 	}
-	if existing, ok := recs[id].(map[string]any); ok && recordOrg(coll, existing) != org {
-		return false
-	}
 	rec["id"] = id
 	rec[tenant.Field] = org
-	recs[id] = rec
+	recs[mapKey(org, id)] = rec
 	b, _ := json.Marshal(rec)
 	scheduleLocked(false,
 		map[recordKey][]byte{{coll, org, id}: b}, nil, "", false)
@@ -956,11 +1027,10 @@ func Delete(org, coll, id string) bool {
 	if !ok {
 		return false
 	}
-	rec, ok := recs[id].(map[string]any)
-	if !ok || recordOrg(coll, rec) != org {
+	if _, ok := lookupLocked(coll, recs, org, id); !ok {
 		return false
 	}
-	delete(recs, id)
+	delete(recs, mapKey(org, id))
 	scheduleLocked(false, nil,
 		map[recordKey]bool{{coll, org, id}: true}, "", false)
 	return true
@@ -992,10 +1062,10 @@ func Search(org, q string, limit int) map[string][]any {
 			continue
 		}
 		sel.reset(limit)
-		for id, raw := range recs {
+		for _, raw := range recs {
 			rec, _ := raw.(map[string]any)
 			if rec != nil && recordOrg(coll, rec) == org && recordMatchesNeedle(rec, needle) {
-				sel.offer(id)
+				sel.offer(recID(rec))
 			}
 		}
 		if len(sel.ids) == 0 {
@@ -1003,7 +1073,7 @@ func Search(org, q string, limit int) map[string][]any {
 		}
 		matched := make([]any, len(sel.ids))
 		for i, id := range sel.ids {
-			matched[i] = recs[id]
+			matched[i] = recs[mapKey(org, id)]
 		}
 		out[coll] = matched
 	}
@@ -1103,7 +1173,7 @@ func mergeRecords(e Envelope, rows map[recordKey]any) {
 			m = map[string]any{}
 			ents[k.collection] = m
 		}
-		m[k.id] = rec
+		m[mapKey(k.organizationID, k.id)] = rec
 	}
 	e["entities"] = ents
 }

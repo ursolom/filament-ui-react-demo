@@ -107,7 +107,7 @@ export const RESOURCE_META: ResourceMeta[] = [
   { slug: 'shop/orders', collection: 'orders', label: 'Orders', modelLabel: 'Order', recordTitleField: 'number', globalSearch: orderGlobalSearch },
   { slug: 'shop/customers', collection: 'customers', label: 'Customers', modelLabel: 'Customer', recordTitleField: 'name', globalSearch: customerGlobalSearch },
   { slug: 'shop/brands', collection: 'brands', label: 'Brands', modelLabel: 'Brand', recordTitleField: 'name' },
-  { slug: 'shop/categories', collection: 'productCategories', label: 'Categories', modelLabel: 'Category', recordTitleField: 'name' },
+  { slug: 'shop/categories', collection: 'productCategories', label: 'Product Categories', modelLabel: 'Product Category', recordTitleField: 'name' },
   { slug: 'hr/employees', collection: 'employees', label: 'Employees', modelLabel: 'Employee', recordTitleField: 'name', globalSearch: employeeGlobalSearch },
   { slug: 'hr/departments', collection: 'departments', label: 'Departments', modelLabel: 'Department', recordTitleField: 'name' },
   { slug: 'hr/leave-requests', collection: 'leaveRequests', label: 'Leave Requests', modelLabel: 'Leave Request', recordTitleField: 'id' },

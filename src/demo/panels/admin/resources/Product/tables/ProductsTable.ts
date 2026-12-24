@@ -17,6 +17,10 @@ export function productColumns(ctx: DemoCtx): ColumnDef<DemoRecord>[] {
       name: 'images',
       kind: 'image',
       label: 'Image',
+      // Official column shares at 1056px (recapture: Image 76 /
+      // Name 199 / Brand 240 / Visibility 119 / Price 92 /
+      // SKU 99 / Quantity 122).
+      width: '7.2%',
       // Collection `product-images`, thumb conversion; alt "Edit {name}".
       // Seeded images are deterministic picsum URLs; an uploaded
       // image is a storage key resolving to the auth-scoped
@@ -35,6 +39,7 @@ export function productColumns(ctx: DemoCtx): ColumnDef<DemoRecord>[] {
     {
       name: 'name',
       label: 'Name',
+      width: '18.8%',
       sortable: true,
       searchable: true,
       formatState: medium,
@@ -42,6 +47,7 @@ export function productColumns(ctx: DemoCtx): ColumnDef<DemoRecord>[] {
     {
       name: 'brandId',
       label: 'Brand',
+      width: '22.7%',
       sortable: true,
       searchable: true,
       toggleable: true,
@@ -51,6 +57,7 @@ export function productColumns(ctx: DemoCtx): ColumnDef<DemoRecord>[] {
       name: 'isVisible',
       kind: 'icon',
       label: 'Visibility',
+      width: '11.3%',
       boolean: true,
       sortable: true,
       toggleable: true,
@@ -58,6 +65,7 @@ export function productColumns(ctx: DemoCtx): ColumnDef<DemoRecord>[] {
     {
       name: 'price',
       label: 'Price',
+      width: '8.7%',
       money: 'USD',
       alignment: 'end',
       sortable: true,
@@ -66,6 +74,7 @@ export function productColumns(ctx: DemoCtx): ColumnDef<DemoRecord>[] {
     {
       name: 'sku',
       label: 'SKU',
+      width: '9.4%',
       copyable: true,
       sortable: true,
       searchable: true,
@@ -74,6 +83,7 @@ export function productColumns(ctx: DemoCtx): ColumnDef<DemoRecord>[] {
     {
       name: 'qty',
       label: 'Quantity',
+      width: '11.6%',
       numeric: true,
       alignment: 'end',
       sortable: true,

@@ -211,9 +211,9 @@ func enrichLabelsLocked(org string, records []map[string]any, rels []BelongsTo) 
 		}
 		m := map[string]string{}
 		if recs, ok := entitiesLocked()[rel.Target].(map[string]any); ok {
-			for id, raw := range recs {
+			for _, raw := range recs {
 				if rec, ok := raw.(map[string]any); ok && recordOrg(rel.Target, rec) == org {
-					m[id] = recordLabel(rel.Target, rec)
+					m[recID(rec)] = recordLabel(rel.Target, rec)
 				}
 			}
 		}
@@ -266,7 +266,7 @@ func Options(org, coll, q string, limit int, labelField string) ([]Option, int, 
 	countQuery()
 	needle := newSearchNeedle(strings.TrimSpace(q))
 	opts := []Option{}
-	for id, raw := range recs {
+	for _, raw := range recs {
 		rec, ok := raw.(map[string]any)
 		if !ok || recordOrg(coll, rec) != org {
 			continue
@@ -280,7 +280,7 @@ func Options(org, coll, q string, limit int, labelField string) ([]Option, int, 
 		if needle.raw != "" && !needle.contains(label) {
 			continue
 		}
-		opts = append(opts, Option{Value: id, Label: label})
+		opts = append(opts, Option{Value: recID(rec), Label: label})
 	}
 	sort.Slice(opts, func(i, j int) bool {
 		if opts[i].Label != opts[j].Label {
@@ -351,8 +351,8 @@ func GetDTO(org, coll, id string, include, fields []string) (map[string]any, boo
 	if !known {
 		return nil, false, nil
 	}
-	raw, ok := recs[id].(map[string]any)
-	if !ok || recordOrg(coll, raw) != org {
+	raw, ok := lookupLocked(coll, recs, org, id)
+	if !ok {
 		return nil, false, nil
 	}
 	countQuery()
@@ -432,14 +432,14 @@ func SearchScoped(org, q string, limit int, collections []string) ([]SearchHit, 
 		// old collect-sort-truncate returned); labels are resolved
 		// for kept hits only, not for every match.
 		sel.reset(limit)
-		for id, raw := range recs {
+		for _, raw := range recs {
 			rec, ok := raw.(map[string]any)
 			if ok && recordOrg(coll, rec) == org && recordMatchesNeedle(rec, needle) {
-				sel.offer(id)
+				sel.offer(recID(rec))
 			}
 		}
 		for _, id := range sel.ids {
-			rec, _ := recs[id].(map[string]any)
+			rec, _ := recs[mapKey(org, id)].(map[string]any)
 			hits = append(hits, SearchHit{coll, id, recordLabel(coll, rec)})
 		}
 	}

@@ -18,7 +18,10 @@ import {
   useRef,
   useState,
 } from 'react';
-import { type ActionDef } from 'filament-ui-react/components/actions';
+import {
+  ActionRenderer,
+  type ActionDef,
+} from 'filament-ui-react/components/actions';
 import {
   ListRecordsPage,
   ManageRecordsPage,
@@ -99,6 +102,9 @@ function ResourceListPageInner({
   // Simulated backend latency (~100ms): table skeleton on arrival.
   const tableLoading = useSimulatedLoading(`${def.collection}:${activeTab ?? ''}`);
   const [query, setQuery] = useState<TableQueryState | null>(null);
+  // Manage + rowClickAction 'view' (Blog Categories): row click
+  // opens the view dialog, not the edit modal.
+  const [viewRecord, setViewRecord] = useState<DemoRecord | null>(null);
 
   const baseRecords = useMemo(() => {
     // Tenant-scoped: tab badges/stats counted the other seeded
@@ -642,7 +648,29 @@ function ResourceListPageInner({
           ]
         : []),
     ];
+    const viewAction: ActionDef<DemoRecord> | undefined = def.infolist
+      ? {
+          name: 'view',
+          label: 'View',
+          icon: 'eye',
+          color: 'gray',
+          modal: {
+            heading: `View ${def.modelLabel}`,
+            hideSubmit: true,
+            cancelLabel: 'Close',
+          },
+          form: (formCtx: { record?: DemoRecord }) =>
+            formCtx.record ? (
+              <InfolistRenderer
+                schema={def.infolist!}
+                record={formCtx.record}
+                ctx={ctx}
+              />
+            ) : null,
+        }
+      : undefined;
     return (
+      <>
       <ManageRecordsPage<DemoRecord>
         heading={def.label}
         breadcrumbs={[{ label: def.label, href: base }, { label: 'List' }]}
@@ -682,6 +710,12 @@ function ResourceListPageInner({
         }}
         table={{
           ...tableProps,
+          ...(def.rowClickAction === 'view' && viewAction
+            ? {
+                onRecordClick: (record: DemoRecord) =>
+                  setViewRecord(record),
+              }
+            : {}),
           // Manage resources group row actions into one ellipsis menu
           // (ManageRecordsPage merges its modal Edit/Delete into the
           // group); flat rendering was the icon+text row-action bug.
@@ -696,6 +730,18 @@ function ResourceListPageInner({
             : manageExtras,
         }}
       />
+      {viewRecord && viewAction ? (
+        <ActionRenderer<DemoRecord>
+          def={viewAction}
+          record={viewRecord}
+          hideTrigger
+          modalOpen
+          onModalOpenChange={(open) => {
+            if (!open) setViewRecord(null);
+          }}
+        />
+      ) : null}
+      </>
     );
   }
 

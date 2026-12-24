@@ -321,13 +321,14 @@ func TestSearchEquivalence(t *testing.T) {
 		for coll, raw := range entitiesLocked() {
 			recs, _ := raw.(map[string]any)
 			var ids []string
-			for id, rec := range recs {
-				if m, ok := rec.(map[string]any); !ok || recordOrg(coll, m) != DefaultOrganizationID {
+			for _, rec := range recs {
+				m, ok := rec.(map[string]any)
+				if !ok || recordOrg(coll, m) != DefaultOrganizationID {
 					continue // oracle is scoped to the demo organization
 				}
 				_ = scoped
 				if referenceMatches(rec, q) {
-					ids = append(ids, id)
+					ids = append(ids, recID(m))
 				}
 			}
 			sort.Strings(ids)
@@ -393,12 +394,13 @@ func TestSearchEquivalence(t *testing.T) {
 		recs, _ := List(DefaultOrganizationID, "brands", q)
 		mu.RLock()
 		var wantIDs []string
-		for id, rec := range entitiesLocked()["brands"].(map[string]any) {
-			if m, ok := rec.(map[string]any); !ok || recordOrg("brands", m) != DefaultOrganizationID {
+		for _, rec := range entitiesLocked()["brands"].(map[string]any) {
+			m, ok := rec.(map[string]any)
+			if !ok || recordOrg("brands", m) != DefaultOrganizationID {
 				continue
 			}
 			if q == "" || referenceMatches(rec, q) {
-				wantIDs = append(wantIDs, id)
+				wantIDs = append(wantIDs, recID(m))
 			}
 		}
 		mu.RUnlock()
@@ -461,5 +463,47 @@ func BenchmarkSearchScopedMiss(b *testing.B) {
 		if err != nil || len(hits) != 0 {
 			b.Fatal(err, len(hits))
 		}
+	}
+}
+
+// TestSameIDAcrossOrganizations: ids are per-organization. Two
+// organizations hold records with the same id side by side; each
+// reads/patches/deletes only its own, and a scoped reset of one
+// leaves the other's same-id record in place. This is the fix for
+// the old globally-unique id 409 existence oracle.
+func TestSameIDAcrossOrganizations(t *testing.T) {
+	Reset(DefaultOrganizationID)
+	Reset(SecondOrganizationID)
+	defer Reset(DefaultOrganizationID)
+	defer Reset(SecondOrganizationID)
+
+	if !Put(DefaultOrganizationID, "products", "shared_1", map[string]any{"name": "Demo"}) {
+		t.Fatal("demo put shared id")
+	}
+	if !Put(SecondOrganizationID, "products", "shared_1", map[string]any{"name": "Globex"}) {
+		t.Fatal("globex put shared id")
+	}
+	if rec, ok := Get(DefaultOrganizationID, "products", "shared_1"); !ok || rec.(map[string]any)["name"] != "Demo" {
+		t.Fatalf("demo shared_1=%v ok=%v", rec, ok)
+	}
+	if rec, ok := Get(SecondOrganizationID, "products", "shared_1"); !ok || rec.(map[string]any)["name"] != "Globex" {
+		t.Fatalf("globex shared_1=%v ok=%v", rec, ok)
+	}
+	if _, ok := Patch(DefaultOrganizationID, "products", "shared_1", map[string]any{"name": "Demo v2"}); !ok {
+		t.Fatal("demo patch shared id")
+	}
+	if rec, _ := Get(SecondOrganizationID, "products", "shared_1"); rec.(map[string]any)["name"] != "Globex" {
+		t.Fatalf("globex patched cross-tenant: %v", rec)
+	}
+	// Scoped reset removes only the resetting org's copy.
+	Reset(DefaultOrganizationID)
+	if _, ok := Get(DefaultOrganizationID, "products", "shared_1"); ok {
+		t.Fatal("demo shared_1 survived demo reset")
+	}
+	if rec, ok := Get(SecondOrganizationID, "products", "shared_1"); !ok || rec.(map[string]any)["name"] != "Globex" {
+		t.Fatalf("globex shared_1 after demo reset=%v ok=%v", rec, ok)
+	}
+	if !Delete(SecondOrganizationID, "products", "shared_1") {
+		t.Fatal("globex delete shared id")
 	}
 }

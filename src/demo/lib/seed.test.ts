@@ -6,6 +6,7 @@ import {
   exportColumnLabel,
   exportColumnName,
   parseCsv,
+  toXlsxBlob,
 } from '../engine/actions';
 
 describe('seed consistency', () => {
@@ -83,6 +84,34 @@ describe('import/export wiring', () => {
     assert.equal(exportColumnName('isVisible'), 'is_visible');
     assert.equal(exportColumnLabel('isVisible'), 'Visibility');
     assert.equal(exportColumnLabel('updatedAt'), 'Last modified at');
+  });
+
+  test('toXlsxBlob produces a real OOXML package', async () => {
+    const blob = toXlsxBlob(
+      ['id', 'seoTitle', 'qty', 'isVisible'],
+      [
+        { id: 'p1', seoTitle: 'Acme & Co', qty: 3, isVisible: true },
+        { id: 'p2', seoTitle: '=SUM(A1:A2)', qty: 0, isVisible: false },
+      ] as never,
+      'Products',
+    );
+    assert.equal(
+      blob.type,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    // ZIP local-header signature + stored sheet part present.
+    assert.deepEqual([...bytes.subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04]);
+    const text = new TextDecoder().decode(bytes);
+    assert.ok(text.includes('xl/worksheets/sheet1.xml'));
+    assert.ok(text.includes('name="Products"'));
+    // Snake_case headers like the CSV export, typed cells, and
+    // formula-looking text stays an inline string.
+    assert.ok(text.includes('<t>seo_title</t>'));
+    assert.ok(text.includes('<c r="C2"><v>3</v></c>'));
+    assert.ok(text.includes('<c r="D2" t="b"><v>1</v></c>'));
+    assert.ok(text.includes('t="inlineStr"><is><t>=SUM(A1:A2)</t>'));
+    assert.ok(!text.includes('<f>'));
   });
 
   test('parseCsv handles quotes, CRLF and commas', () => {

@@ -158,6 +158,24 @@ func TestPostgresAPIAndTenantIsolation(t *testing.T) {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
 	}
 
+	// Per-tenant ids on the SQL path: creating a record with an id
+	// the other organization owns succeeds in the caller's
+	// organization (201, no 409 existence oracle), both records
+	// coexist under the widened PK, and deleting the caller's copy
+	// leaves the other organization's untouched.
+	if rec := do(t, http.MethodPost, "/api/collections/products", `{"id":"product_globex","name":"Demo Copy"}`, demo); rec.Code != 201 {
+		t.Fatalf("same-id create: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, http.MethodGet, "/api/collections/products/product_globex", "", globex); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Globex Widget") {
+		t.Fatalf("globex product after same-id create: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, http.MethodDelete, "/api/collections/products/product_globex", "", demo); rec.Code != 200 {
+		t.Fatalf("delete same-id copy: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, http.MethodGet, "/api/collections/products/product_globex", "", globex); rec.Code != 200 {
+		t.Fatalf("globex product after demo delete: %d", rec.Code)
+	}
+
 	// The tenant column itself: both organizations present, and
 	// the demo org holds the full seed while globex holds only
 	// its seeded records.
