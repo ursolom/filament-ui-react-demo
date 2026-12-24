@@ -1,5 +1,5 @@
 /**
- * filament-ui-react branding for the demo (0.1.9 release).
+ * filament-ui-react branding for the demo (0.1.10 release).
  *
  * Single source for the product name, version and outbound links
  * shown in the Welcome info widget, auth
@@ -8,7 +8,7 @@
  */
 
 export const BRAND_NAME = 'filament-ui-react';
-export const BRAND_VERSION = '0.1.9';
+export const BRAND_VERSION = '0.1.10';
 
 export const BRAND_LINKS = [
   { label: 'npm', href: 'https://www.npmjs.com/package/filament-ui-react' },
