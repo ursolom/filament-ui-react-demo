@@ -105,9 +105,35 @@ func TestTenantIsolationIDOR(t *testing.T) {
 	if rec := do(http.MethodGet, "/api/collections/tasks/task_cross_label?include=project", ""); strings.Contains(rec.Body.String(), "Globex Project") {
 		t.Fatalf("include label leaked cross-tenant: %s", rec.Body)
 	}
-	// Create with an id owned by another org: rejected, not overwritten.
-	if rec := do(http.MethodPost, "/api/collections/products", `{"id":"product_globex","name":"Pwned"}`); rec.Code != 409 {
-		t.Fatalf("cross-tenant id create = %d, want 409", rec.Code)
+	// Create with an id owned by another org: ids are
+	// per-organization, so this creates the caller's OWN record
+	// (201, indistinguishable from a fresh id — no existence
+	// oracle) and leaves the other org's record untouched.
+	if rec := do(http.MethodPost, "/api/collections/products", `{"id":"product_globex","name":"Demo Copy"}`); rec.Code != 201 {
+		t.Fatalf("cross-tenant id create = %d, want 201 (%s)", rec.Code, rec.Body)
+	}
+	if rec := do(http.MethodGet, "/api/collections/products/product_globex", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Demo Copy") {
+		t.Fatalf("demo same-id product = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doCookie(http.MethodGet, "/api/collections/products/product_globex", "", globex); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Globex Widget") {
+		t.Fatalf("globex product overwritten by same-id create: %d %s", rec.Code, rec.Body)
+	}
+	// Patch/delete of the caller's same-id record never reach the
+	// other organization's.
+	if rec := do(http.MethodPatch, "/api/collections/products/product_globex", `{"name":"Demo Patched"}`); rec.Code != 200 {
+		t.Fatalf("demo patch same-id = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doCookie(http.MethodGet, "/api/collections/products/product_globex", "", globex); !strings.Contains(rec.Body.String(), "Globex Widget") {
+		t.Fatalf("globex product patched cross-tenant: %s", rec.Body)
+	}
+	if rec := do(http.MethodDelete, "/api/collections/products/product_globex", ""); rec.Code != 200 {
+		t.Fatalf("demo delete same-id = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(http.MethodGet, "/api/collections/products/product_globex", ""); rec.Code != 404 {
+		t.Fatalf("demo same-id after delete = %d, want 404", rec.Code)
+	}
+	if rec := doCookie(http.MethodGet, "/api/collections/products/product_globex", "", globex); rec.Code != 200 {
+		t.Fatalf("globex product deleted cross-tenant: %d", rec.Code)
 	}
 
 	// Search / options / stats / counts / badges / notifications

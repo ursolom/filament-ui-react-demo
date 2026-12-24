@@ -249,7 +249,7 @@ func TestMergeRecords(t *testing.T) {
 	})
 	ents := e["entities"].(map[string]any)
 	products := ents["products"].(map[string]any)
-	if _, ok := products["product_1"]; !ok {
+	if _, ok := products[mapKey(DefaultOrganizationID, "product_1")]; !ok {
 		t.Fatal("records row missing after merge")
 	}
 	if _, ok := products["stale"]; ok {

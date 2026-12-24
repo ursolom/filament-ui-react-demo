@@ -161,9 +161,11 @@ options, search, stats, counts, badges and notifications are scoped
 to the caller's organization; another organization's record answers
 404 exactly like a missing id, writes force the caller's
 organization, and `POST /api/state/reset` reseeds only the caller's
-organization. Record ids are globally unique, so creating a record
-with an id owned by another organization is a 409 and never
-overwrites it.
+organization. Record ids are unique per organization (migration
+`0005_per_tenant_record_ids`, PK `(organization_id, collection,
+id)`), so creating a record with an id another organization also
+uses creates the caller's own record (201) — it neither overwrites
+theirs nor reveals that it exists.
 
 Seeded organizations: `team_1` (Acme, `admin@filamentphp.com`, the
 original demo data — counts unchanged) and `team_2` (Globex,

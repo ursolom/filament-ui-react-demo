@@ -167,7 +167,10 @@ export function adminPanelWithBadges(
     // globalSearchFieldKeyBindingSuffix()). Production default in
     // the package shell is no binding; nothing is hard-coded there.
     globalSearchKeyBindings: ['command+k', 'ctrl+k'],
-    globalSearchFieldKeyBindingSuffix: true,
+    // Recapture: official sidebar search shows no ⌘K hint and the
+    // input measures 256px; the suffix shrank it to 217px. The
+    // key binding itself stays.
+    globalSearchFieldKeyBindingSuffix: false,
     navigation: adminNavigation.map((group) => ({
       ...group,
       items: group.items.map((item) =>

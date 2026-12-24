@@ -114,6 +114,12 @@ export interface ResourceDef {
   modelLabel: string; // singular, e.g. 'Product'
   recordTitleField: string;
   archetype: ResourceArchetype;
+  /**
+   * Row-click destination override for manage resources: default
+   * is the edit modal (Departments, Authors); Blog Categories
+   * opens the view dialog instead, like the official table.
+   */
+  rowClickAction?: 'view' | 'edit';
   /** Wizard create steps (Orders, Expenses); edit uses `form`. */
   wizard?: WizardStepDef[];
   form: FormSchemaDef;

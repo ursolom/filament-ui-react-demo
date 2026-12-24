@@ -403,11 +403,13 @@ model DatabaseNotification {
 model Record {
   collection String
   id String
-  // Tenant scope: every Go API query predicates on this column
-  // (ids are globally unique, so the PK stays (collection, id)).
+  // Tenant scope: every Go API query predicates on this column.
+  // Ids are unique per organization (migration 0005), so two
+  // organizations may each own a record with the same id and a
+  // create never reveals another organization's ids.
   organizationId String @default("team_1") @map("organization_id")
   data Json
-  @@id([collection, id])
+  @@id([organizationId, collection, id])
   @@map("records")
   @@index([collection])
   @@index([organizationId, collection, id])

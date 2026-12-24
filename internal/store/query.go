@@ -202,7 +202,7 @@ func Relation(org, parent, id, relation string, q Query) (Page, bool, error) {
 	_, relationKnown := entitiesLocked()[relation].(map[string]any)
 	var parentRec map[string]any
 	if parentKnown {
-		if rec, ok := parentRecs[id].(map[string]any); ok && recordOrg(parent, rec) == org {
+		if rec, ok := lookupLocked(parent, parentRecs, org, id); ok {
 			parentRec = rec
 		}
 	}
@@ -409,18 +409,18 @@ func queryCollectionMemory(org, coll string, q Query, rel *relationSpec, include
 		rec map[string]any
 	}
 	matched := make([]entry, 0, len(recs))
-	for id, raw := range recs {
+	for _, raw := range recs {
 		rec, _ := raw.(map[string]any)
 		if rec == nil || recordOrg(coll, rec) != org {
 			continue
 		}
-		if rel != nil && !relationMatches(id, rec, rel) {
+		if rel != nil && !relationMatches(recID(rec), rec, rel) {
 			continue
 		}
 		if !filtersMatch(rec, q.Filters) || !advancedFiltersMatch(rec, q) {
 			continue
 		}
-		matched = append(matched, entry{id, rec})
+		matched = append(matched, entry{recID(rec), rec})
 	}
 	// Include labels are resolved once, batched per target
 	// collection, before search/sort so both can use the label
@@ -579,8 +579,8 @@ func Patch(org, coll, id string, partial map[string]any) (map[string]any, bool) 
 	if !ok {
 		return nil, false
 	}
-	rec, ok := recs[id].(map[string]any)
-	if !ok || recordOrg(coll, rec) != org {
+	rec, ok := lookupLocked(coll, recs, org, id)
+	if !ok {
 		return nil, false
 	}
 	merged := make(map[string]any, len(rec)+len(partial))
@@ -592,7 +592,7 @@ func Patch(org, coll, id string, partial map[string]any) (map[string]any, bool) 
 	}
 	merged["id"] = id
 	merged[tenant.Field] = org // organization is immutable
-	recs[id] = merged
+	recs[mapKey(org, id)] = merged
 	b, _ := json.Marshal(merged)
 	scheduleLocked(false, map[recordKey][]byte{{coll, org, id}: b}, nil, "", false)
 	return merged, true

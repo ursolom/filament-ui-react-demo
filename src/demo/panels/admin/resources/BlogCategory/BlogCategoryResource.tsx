@@ -23,6 +23,7 @@ export const BlogCategoryResource: ResourceDef = {
   modelLabel: 'Category',
   recordTitleField: 'name',
   archetype: 'manage',
+  rowClickAction: 'view',
 
   // §3.1 flat modal form; modal schema columns 2 (INFERRED), with the
   // rich description spanning full width.

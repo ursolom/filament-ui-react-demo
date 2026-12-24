@@ -23,6 +23,7 @@ import {
   resourceBasePath,
 } from '../types';
 import { tenantRecords } from '../lib/tenant-scope';
+import { createXlsxBlob } from './export-xlsx';
 import {
   type FormData,
   type FormErrors,
@@ -363,14 +364,33 @@ export function toCsv(columns: string[], rows: DemoRecord[]): string {
   ].join('\n');
 }
 
-export function downloadCsv(filename: string, csv: string) {
-  const blob = new Blob([csv], { type: 'text/csv' });
+export function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = filename;
   anchor.click();
   URL.revokeObjectURL(url);
+}
+
+export function downloadCsv(filename: string, csv: string) {
+  downloadBlob(filename, new Blob([csv], { type: 'text/csv' }));
+}
+
+/**
+ * XLSX twin of toCsv: same snake_case header row, typed cells
+ * (numbers/booleans stay typed, text never becomes a formula).
+ */
+export function toXlsxBlob(
+  columns: string[],
+  rows: DemoRecord[],
+  sheetName?: string,
+): Blob {
+  return createXlsxBlob(
+    columns.map((c) => ({ key: c, label: exportColumnName(c) })),
+    rows,
+    { sheetName },
+  );
 }
 
 /** Minimal RFC-4180 CSV parser (quoted fields, CRLF, escapes). */
@@ -541,9 +561,9 @@ export function importExportActions(
     actions.push(
       exportAction<DemoRecord>({
         modelLabelPlural: def.label,
-        // The demo produces CSV only; offering XLSX and then
-        // downloading a CSV was a miswire.
-        formats: ['csv'],
+        // Both formats are really produced (CSV text / XLSX
+        // OOXML writer in export-xlsx.ts); CSV stays the default.
+        formats: ['csv', 'xlsx'],
         columns: def.exportColumns.map((c) => ({
           value: c,
           label: exportColumnLabel(c),
@@ -574,15 +594,18 @@ export function importExportActions(
             if (page >= result.totalPages) break;
             page++;
           }
-          downloadCsv(
-            `${def.slug.replace(/\//g, '-')}.csv`,
-            toCsv(
-              columns,
-              serverRows.length
-                ? serverRows
-                : tenantRecords(ctx, def.collection),
-            ),
-          );
+          const exportRows = serverRows.length
+            ? serverRows
+            : tenantRecords(ctx, def.collection);
+          const baseName = def.slug.replace(/\//g, '-');
+          if (data.format === 'xlsx') {
+            downloadBlob(
+              `${baseName}.xlsx`,
+              toXlsxBlob(columns, exportRows, def.label),
+            );
+          } else {
+            downloadCsv(`${baseName}.csv`, toCsv(columns, exportRows));
+          }
           ctx.notifyDb({
             title: 'Export ready',
             body: `${def.label} export downloaded.`,

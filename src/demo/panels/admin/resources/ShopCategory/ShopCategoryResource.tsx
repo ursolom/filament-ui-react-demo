@@ -21,10 +21,11 @@ export const ShopCategoryResource: ResourceDef = {
   id: 'DEMO-RESOURCE-005',
   slug: 'shop/categories',
   collection: 'productCategories',
-  // TODO-VERIFY: navigation label exact text UNVERIFIED in source
-  // ("Categories" vs "Product Categories"); slug/folder say Categories.
-  label: 'Categories',
-  modelLabel: 'Category',
+  // Official H1/breadcrumb/buttons: "Product Categories" /
+  // "New product category" / "Import product categories"
+  // (recapture); slug/folder still say Categories.
+  label: 'Product Categories',
+  modelLabel: 'Product Category',
   recordTitleField: 'name',
   // Index/create/edit; no view page, no tabs, no widgets, no filters,
   // not globally searchable. Flat list (no tree UI) with parent column.
@@ -81,6 +82,10 @@ export const ShopCategoryResource: ResourceDef = {
       sortable: true,
       searchable: true,
       formatState: medium,
+      // Official widths at 1056px (recapture: Name 344 / Parent
+      // 341 / Visibility 169); percentages sit below the raw
+      // share because auto layout distributes the remainder.
+      width: '31.4%',
     },
     {
       name: 'parentId',
@@ -88,6 +93,7 @@ export const ShopCategoryResource: ResourceDef = {
       sortable: true,
       searchable: true,
       toggleable: true,
+      width: '31.1%',
       getState: (record) =>
         ctx.rel('productCategories', record.parentId, 'name'),
     },
@@ -97,6 +103,7 @@ export const ShopCategoryResource: ResourceDef = {
       label: 'Visibility',
       boolean: true,
       sortable: true,
+      width: '14.8%',
     },
     {
       name: 'updatedAt',

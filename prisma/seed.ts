@@ -75,7 +75,9 @@ async function main() {
         (collection === 'teams' ? id : 'team_1');
       const data = { ...record, organizationId };
       await prisma.record.upsert({
-        where: { collection_id: { collection, id } },
+        where: {
+          organizationId_collection_id: { organizationId, collection, id },
+        },
         create: { collection, id, organizationId, data: data as never },
         update: { organizationId, data: data as never },
       });

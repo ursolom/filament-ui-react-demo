@@ -543,14 +543,9 @@ func collectionCreate(w http.ResponseWriter, r *http.Request, collection string)
 		id = fmt.Sprintf("%d", time.Now().UnixNano())
 	}
 	if !store.Put(organizationID(r), collection, id, rec) {
-		// Unknown collection, or the id is owned by another
-		// organization (never overwritten).
-		for _, known := range store.Collections() {
-			if known == collection {
-				httpx.JSON(w, 409, map[string]string{"error": "id already exists"})
-				return
-			}
-		}
+		// Unknown collection only: ids are per-organization, so
+		// an id another organization uses creates the caller's
+		// own record (201) and reveals nothing about theirs.
 		httpx.JSON(w, 404, map[string]string{"error": "unknown collection"})
 		return
 	}
