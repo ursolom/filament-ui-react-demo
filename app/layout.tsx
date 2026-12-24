@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   title: 'filament-ui-react Demo',
   description:
     'Live demo of filament-ui-react 0.1.10 — the Filament UI system recreated in React + TypeScript',
+  icons: { icon: '/logo.svg', apple: '/logo.svg' },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

@@ -102,7 +102,7 @@
 /* filament-ui-react branding (src/demo/branding.tsx).
    The package shell hard-codes the Filament wordmark/"f" initial
    and exposes no brand-logo slot yet, so the demo swaps it here:
-   FR monogram as a mask (themed by --primary-*) + wordmark text
+   Official logo (public/logo.svg) + wordmark text
    on the same brand button. Remove this block when the package
    grows a brand slot and the demo passes BrandLogo through it. */
 .fi-layout-brand .fi-layout-brand-wordmark,
@@ -114,14 +114,7 @@
   flex: 0 0 auto;
   inline-size: 1.75rem;
   block-size: 1.75rem;
-  background-color: var(--primary-600, currentColor);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill-rule='evenodd' d='M3 4h12v4.5H7.5V14H13v4.5H7.5V28H3V4zm13 0h13v13h-3.8L30 28h-5.2l-4.3-11H20.5v11H16V4zm4.5 4.5V13h4V8.5h-4z'/%3E%3C/svg%3E")
-    center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill-rule='evenodd' d='M3 4h12v4.5H7.5V14H13v4.5H7.5V28H3V4zm13 0h13v13h-3.8L30 28h-5.2l-4.3-11H20.5v11H16V4zm4.5 4.5V13h4V8.5h-4z'/%3E%3C/svg%3E")
-    center / contain no-repeat;
-}
-.dark .fi-layout-brand::before {
-  background-color: var(--primary-400, currentColor);
+  background: url('/logo.svg') center / contain no-repeat;
 }
 .fi-layout-brand::after {
   content: 'filament-ui-react';
@@ -141,10 +134,6 @@
 }
 .fi-demo-brand-mark {
   flex: 0 0 auto;
-  color: var(--primary-600, currentColor);
-}
-.dark .fi-demo-brand-mark {
-  color: var(--primary-400, currentColor);
 }
 
 
