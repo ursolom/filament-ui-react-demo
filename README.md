@@ -60,7 +60,7 @@ published on npm; this repo consumes it from the registry like any external
 consumer:
 
 ```json
-"filament-ui-react": "^0.1.4"
+"filament-ui-react": "^0.1.6"
 ```
 
 ## Run
