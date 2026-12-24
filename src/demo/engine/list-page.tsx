@@ -543,6 +543,18 @@ function ResourceListPageInner({
             def.archetype === 'full-view'
               ? `${base}/${record.id}`
               : `${base}/${record.id}/edit`,
+    // Plain row clicks go through the SPA router (window.open
+    // '_self' full reloads were unreliable live); ctrl/cmd-click
+    // still opens recordUrl in a new tab via the package.
+    onRecordClick:
+      def.archetype === 'manage'
+        ? undefined
+        : (record: DemoRecord) =>
+            ctx.navigate(
+              def.archetype === 'full-view'
+                ? `${base}/${record.id}`
+                : `${base}/${record.id}/edit`,
+            ),
     onRecordUpdate: (record: DemoRecord, column: string, value: unknown) => {
       ctx.store.update(def.collection, record.id, { [column]: value } as never);
     },
