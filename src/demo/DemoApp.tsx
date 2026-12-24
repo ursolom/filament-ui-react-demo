@@ -129,7 +129,15 @@ export function DemoApp({
   // a whole collection. Failures are silent — local seed /
   // localStorage data stays on screen.
   useEffect(() => {
-    loadRouteData(pathname, store).catch(() => undefined);
+    // Defer one tick: DemoRoot's post-hydration reloadFromStorage
+    // (parent effect, runs after this child effect) must land
+    // before getApiClient snapshots its diff baseline, otherwise
+    // the reloaded seed diffs against the SSR seed and every
+    // record PATCHes on load (team_2 cross-tenant 404/409).
+    const timer = setTimeout(() => {
+      loadRouteData(pathname, store).catch(() => undefined);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [pathname, store]);
 
   // Sidebar badges from the counts endpoint (local predicates are
@@ -160,7 +168,12 @@ export function DemoApp({
 
   useEffect(() => {
     const onPageHide = () => store.flush();
-    const onStorage = () => store.reloadFromStorage();
+    const onStorage = () => {
+      store.reloadFromStorage();
+      void import('filament-ui-react/state').then((m) =>
+        (m as { resetApiBaseline?: () => void }).resetApiBaseline?.(),
+      );
+    };
     window.addEventListener('pagehide', onPageHide);
     window.addEventListener('storage', onStorage);
     return () => {

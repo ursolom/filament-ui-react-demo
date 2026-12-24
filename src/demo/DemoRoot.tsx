@@ -68,6 +68,13 @@ export function DemoRoot({
   useEffect(() => {
     storage.enable();
     store.reloadFromStorage();
+    // Reloaded envelope/seed must become the sync baseline, or
+    // apiSync diffs it against the pre-reload seed and PATCHes
+    // every record (incl. cross-tenant team_2: 404/409 loop).
+    // Optional call: no-op on package <0.1.3.
+    void import('filament-ui-react/state').then((m) =>
+      (m as { resetApiBaseline?: () => void }).resetApiBaseline?.(),
+    );
   }, [store, storage]);
   return (
     <StoreProvider store={store}>

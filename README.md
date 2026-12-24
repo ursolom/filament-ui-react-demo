@@ -13,7 +13,7 @@ published on npm; this repo consumes it from the registry like any external
 consumer:
 
 ```json
-"filament-ui-react": "^0.1.1"
+"filament-ui-react": "^0.1.2"
 ```
 
 ## Run
