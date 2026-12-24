@@ -6,6 +6,53 @@ exactly as an external consumer would: every component, layout, state and
 style import comes from `filament-ui-react` subpaths. Demo resources, pages,
 widgets and seed data live here; library code lives in the package repo.
 
+**Live:** https://filament-ui-react-demo.vercel.app/admin ·
+**Package:** https://www.npmjs.com/package/filament-ui-react ·
+**Docs:** https://filament-ui-react.vercel.app/docs
+
+![filament-ui-react demo dashboard in light mode with sidebar, welcome widget and features overview](docs/screenshots/dashboard-light.webp)
+
+| Dark mode dashboard | Products table (server search, filters, sort, pagination) |
+|---|---|
+| ![Demo dashboard in dark mode](docs/screenshots/dashboard-dark.webp) | ![Products list table with stat widgets, search and sortable columns](docs/screenshots/products-table-light.webp) |
+
+| Create form (rich editor, file upload, sections) | Orders table in dark mode |
+|---|---|
+| ![Create product form with rich text editor, image upload and status sidebar](docs/screenshots/product-form-light.webp) | ![Orders table in dark mode](docs/screenshots/orders-table-dark.webp) |
+
+![HR dashboard with charts and widgets](docs/screenshots/hr-dashboard-light.webp)
+
+## How it was built
+
+The official Filament Demo (Shop + HR dashboards, 15 resources, 12
+relation managers, tenancy) recreated as a real product, not a mock:
+
+- **Front end:** Next.js (App Router, streaming/Suspense — shell and
+  sidebar render immediately, skeletons only over data regions) +
+  React 19, consuming `filament-ui-react` from npm. Albert Sans,
+  Blue primary, light/dark/system theme applied before first paint.
+- **Backend:** Go only, via Next.js experimental `route.go`
+  handlers — one catch-all function dispatching internally to
+  per-resource REST endpoints (Vercel Hobby function cap). Real
+  auth (PBKDF2 hashes, signed HttpOnly session cookie, rate
+  limiting), organization-scoped tenant isolation on every query.
+- **Data:** Prisma Postgres in production; in-memory seed with
+  identical semantics when `DATABASE_URL` is unset. Search,
+  filters, sorting and pagination run in SQL over the whole
+  dataset with DTO projection and relation labels in the same
+  query — opening Tasks requests only Tasks, 10 rows shown = 10
+  rows requested, no N+1, no whole-state dump (`/api/state` is
+  410 Gone).
+- **Uploads:** resumable chunked uploads (pause/resume/cancel/
+  retry, persisted session key, optional SHA-256) with a Go
+  backend, plus signed Cloudinary direct uploads with local
+  fallback.
+- **Requirements to run it:** Bun, Go 1.26+ on PATH, and
+  (optionally) a Postgres `DATABASE_URL` + `AUTH_SECRET` in env —
+  see Run below. To build your own admin instead, you only need
+  React 18/19 + Tailwind CSS v4 and `npm install
+  filament-ui-react`.
+
 ## Package dependency
 
 [`filament-ui-react`](https://www.npmjs.com/package/filament-ui-react) is
