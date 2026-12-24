@@ -11,6 +11,7 @@ import {
   forceDeleteAction,
   importAction,
   restoreAction,
+  createXlsxBlob,
 } from 'filament-ui-react/components/actions';
 import { flushMutations, isSoftDeletable } from 'filament-ui-react/state';
 import { fetchListPage } from '../lib/data-api';
@@ -23,7 +24,6 @@ import {
   resourceBasePath,
 } from '../types';
 import { tenantRecords } from '../lib/tenant-scope';
-import { createXlsxBlob } from './export-xlsx';
 import {
   type FormData,
   type FormErrors,
@@ -562,7 +562,7 @@ export function importExportActions(
       exportAction<DemoRecord>({
         modelLabelPlural: def.label,
         // Both formats are really produced (CSV text / XLSX
-        // OOXML writer in export-xlsx.ts); CSV stays the default.
+        // OOXML writer from the package); CSV stays the default.
         formats: ['csv', 'xlsx'],
         columns: def.exportColumns.map((c) => ({
           value: c,

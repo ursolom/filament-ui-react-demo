@@ -1,8 +1,8 @@
 /**
- * 0.1.3 release branding + first-paint wiring.
+ * 0.1.4 release branding + first-paint wiring.
  *
  * Branding: the demo points at filament-ui-react (npm / Docs /
- * GitHub, version 0.1.3), never the PHP package's 5.12.3 /
+ * GitHub, version 0.1.4), never the PHP package's 5.12.3 /
  * filamentphp.com links. First paint: the shell server-renders
  * (no ssr:false, no full-page skeleton) and only page content
  * streams behind content-region skeletons.
@@ -17,7 +17,7 @@ const read = (path: string) => readFileSync(path, 'utf8');
 describe('filament-ui-react branding', () => {
   test('name, version and outbound links are the release ones', () => {
     assert.equal(BRAND_NAME, 'filament-ui-react');
-    assert.equal(BRAND_VERSION, '0.1.3');
+    assert.equal(BRAND_VERSION, '0.1.4');
     assert.deepEqual(
       BRAND_LINKS.map((link) => [link.label, link.href]),
       [
